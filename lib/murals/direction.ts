@@ -3,9 +3,17 @@
  * Empty / missing scene+cast must be a no-op so Auto briefs stay identical.
  */
 
+/** Max length of the Directed Style field (admin form + API). */
+export const DIRECTED_STYLE_MAX = 600;
+
 export type MuralDirection = {
   scene?: string;
   cast?: string;
+  /**
+   * Binding style/medium/palette in the admin's own words. When set, the random
+   * style lane (v2) or style mix dials (v3) are skipped for the run.
+   */
+  style?: string;
 };
 
 export type DirectedCastLine = {
@@ -28,7 +36,7 @@ export function parseDirectedTokenId(raw: string): number | null {
   return n;
 }
 
-/** Trim and drop empties; returns undefined when both scene and cast are blank. */
+/** Trim and drop empties; returns undefined when scene, cast, and style are all blank. */
 export function normalizeDirection(
   direction?: MuralDirection | null
 ): MuralDirection | undefined {
@@ -36,10 +44,13 @@ export function normalizeDirection(
   const scene =
     typeof direction.scene === "string" ? direction.scene.trim() : "";
   const cast = typeof direction.cast === "string" ? direction.cast.trim() : "";
-  if (!scene && !cast) return undefined;
+  const style =
+    typeof direction.style === "string" ? direction.style.trim() : "";
+  if (!scene && !cast && !style) return undefined;
   return {
     ...(scene ? { scene } : {}),
     ...(cast ? { cast } : {}),
+    ...(style ? { style } : {}),
   };
 }
 
@@ -77,10 +88,37 @@ export function typeFromDirectedDescription(
   return raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
 }
 
+/** True when every Directed cast line carries its own description. */
+export function allDirectedCastLinesDescribed(
+  direction?: MuralDirection | null
+): boolean {
+  const cast = normalizeDirection(direction)?.cast;
+  if (!cast) return false;
+  const lines = parseDirectedCastLines(cast);
+  return lines.length > 0 && lines.every((line) => line.description.trim());
+}
+
 type BindingCastMember = {
   name: string;
   status: string;
 };
+
+function bindingHeaderWithStyle(d: MuralDirection): string {
+  const parts = [d.scene ? "scene" : "", d.cast ? "cast" : "", "style"].filter(
+    Boolean
+  );
+  const list =
+    parts.length === 1
+      ? parts[0]!
+      : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  const keep =
+    d.scene || d.cast
+      ? " Do not substitute, add, or drop the named characters or the required event, and do not replace the style."
+      : " Do not replace the style.";
+  return `- BINDING DIRECTION (requirements, not suggestions). The ${list} below ${
+    parts.length === 1 ? "is a binding requirement" : "are binding requirements"
+  } for the picture.${keep} Composition and texture remain free to choose.`;
+}
 
 /**
  * BINDING DIRECTION block inserted after style (and cast) rules.
@@ -98,7 +136,9 @@ export function bindingDirectionSection(
   if (!d) return "";
 
   const lines: string[] = [
-    `- BINDING DIRECTION (requirements, not suggestions). The scene and cast below are binding requirements for the picture: do not substitute, add, or drop the named characters or the required event. Style, palette, medium, composition, and texture remain free to choose.`,
+    d.style
+      ? bindingHeaderWithStyle(d)
+      : `- BINDING DIRECTION (requirements, not suggestions). The scene and cast below are binding requirements for the picture: do not substitute, add, or drop the named characters or the required event. Style, palette, medium, composition, and texture remain free to choose.`,
   ];
   if (d.scene) {
     lines.push(
@@ -123,7 +163,12 @@ export function bindingDirectionSection(
             .join("\n")
         : `  ${d.cast}`;
     lines.push(
-      `- Required cast (use exactly these characters; choose only how they are arranged):\n${castBody}`
+      `- Required cast (use exactly these characters; choose only how they are arranged). Each line below is one figure, and these are the only figures in the picture: add no other fighters, bystanders, companions, or crowds, and let no scene beat add a figure. Where a line has a description, put that description into the imagePrompt as written: keep every word of it, and add no physique, build, age, body-type, or skin, flesh, hair, or clothing color words that the description does not give. The only words you may change are the banned faction words (see the rule on those words), which you replace with a plain description of the body.\n${castBody}`
+    );
+  }
+  if (d.style) {
+    lines.push(
+      `- Required style (binding; no random style direction is dealt this run): ${d.style}\n  Use this as the style, medium, and palette of the imagePrompt, verbatim in substance: carry its named techniques, materials, and colors into the imagePrompt in the same words, and do not swap in, blend with, or soften it with any other style or palette. The "style" and "medium" fields of your JSON must restate it.`
     );
   }
   return `\n${lines.join("\n")}`;

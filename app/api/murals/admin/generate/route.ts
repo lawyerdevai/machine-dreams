@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { DIRECTED_STYLE_MAX } from "@/lib/murals/direction";
 import { generateMural } from "@/lib/murals/generate";
 import type { MuralKind } from "@/lib/murals/types";
 import { requireMuralsAdmin } from "../guard";
@@ -10,6 +11,7 @@ const SOURCE_MAX = 12000;
 const FOCUS_MAX = 200;
 const SCENE_MAX = 1000;
 const CAST_MAX = 4000;
+const STYLE_MAX = DIRECTED_STYLE_MAX;
 
 export async function POST(request: Request) {
   const denied = await requireMuralsAdmin(request);
@@ -106,11 +108,33 @@ export async function POST(request: Request) {
       if (trimmedCast) directedCast = trimmedCast;
     }
 
+    let directedStyle: string | undefined;
+    if (typeof body?.style === "string") {
+      const trimmedStyle = body.style.trim();
+      if (trimmedStyle.length > STYLE_MAX) {
+        return NextResponse.json(
+          {
+            error: `Style is too long (${trimmedStyle.length} characters). Maximum is ${STYLE_MAX}.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (trimmedStyle) directedStyle = trimmedStyle;
+    }
+
+    if (kind === "season" && seasonNumber === undefined) {
+      return NextResponse.json(
+        { error: "Season number is required for a season mural." },
+        { status: 400 }
+      );
+    }
+
     const direction =
-      directedScene || directedCast
+      directedScene || directedCast || directedStyle
         ? {
             ...(directedScene ? { scene: directedScene } : {}),
             ...(directedCast ? { cast: directedCast } : {}),
+            ...(directedStyle ? { style: directedStyle } : {}),
           }
         : undefined;
 
