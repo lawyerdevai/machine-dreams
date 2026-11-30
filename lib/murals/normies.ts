@@ -1,6 +1,6 @@
 import "server-only";
 
-import { anthropic, parseClaudeJson } from "@/lib/ai";
+import { anthropic, CLAUDE_MODEL, CLAUDE_THINKING_OFF, parseClaudeJson } from "@/lib/ai";
 import {
   formatNormieCastForBrief,
   hasMatchedNormieCast,
@@ -128,7 +128,8 @@ export async function extractNormieNames(source: string): Promise<string[]> {
   if (!text) return [];
 
   const message = await anthropic.messages.create({
-    model: "claude-sonnet-4-5",
+    model: CLAUDE_MODEL,
+    thinking: CLAUDE_THINKING_OFF,
     max_tokens: 512,
     messages: [
       {

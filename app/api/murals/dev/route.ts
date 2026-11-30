@@ -2,7 +2,7 @@
  * TEMPORARY. Dev-only mural generation. Do not expose in production.
  */
 import { NextResponse } from "next/server";
-import { anthropic, generateImage, parseClaudeJson } from "@/lib/ai";
+import { anthropic, CLAUDE_MODEL, CLAUDE_THINKING_OFF, generateImage, parseClaudeJson } from "@/lib/ai";
 import {
   formatSeasonRecord,
   pickDummySeason,
@@ -65,7 +65,8 @@ export async function POST() {
   try {
     const season = pickDummySeason();
     const message = await anthropic.messages.create({
-      model: "claude-sonnet-4-5",
+      model: CLAUDE_MODEL,
+      thinking: CLAUDE_THINKING_OFF,
       max_tokens: 2048,
       messages: [
         {

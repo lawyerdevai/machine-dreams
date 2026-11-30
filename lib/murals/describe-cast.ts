@@ -1,7 +1,7 @@
 import "server-only";
 
 import sharp from "sharp";
-import { anthropic } from "@/lib/ai";
+import { anthropic, CLAUDE_MODEL, CLAUDE_THINKING_OFF } from "@/lib/ai";
 import { lookupNormie } from "./normies";
 
 /** Raster image used for vision describe (1000×1000 PNG from Normies API). */
@@ -97,7 +97,8 @@ export async function describeCharacterFromImage(
 ): Promise<string> {
   const { png, mediaType } = await enlargeForVision(imageBytes);
   const message = await anthropic.messages.create({
-    model: "claude-sonnet-4-5",
+    model: CLAUDE_MODEL,
+    thinking: CLAUDE_THINKING_OFF,
     max_tokens: 256,
     messages: [
       {
