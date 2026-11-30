@@ -87,7 +87,8 @@ export type RunV3Result =
       violenceLevel: string;
       castSize: string;
       beat: string;
-      mixLevel: MixLevelV3;
+      /** "directed" when the admin's Style text replaced the random mix. */
+      mixLevel: MixLevelV3 | "directed";
       styles: string[];
       palette: string | null;
       composition: string | null;
@@ -382,11 +383,24 @@ export async function runV3(input: RunV3Input = {}): Promise<RunV3Result> {
       lastSeasonId,
       combatOnly: forceCombat || targetTone === "combat",
     });
-  const mix: StyleMixV3 = pickStyleMix({
-    usedStyles,
-    usedPalettes,
-    usedCompositions,
-  });
+  // A Directed Style is binding: skip the random style lane and the random
+  // palette/composition/texture dials entirely.
+  const directedStyle = input.direction?.style?.trim() || undefined;
+  const mix: StyleMixV3 = directedStyle
+    ? {
+        mixLevel: "pure",
+        styles: [],
+        palette: null,
+        composition: null,
+        texture: null,
+        startingDirection: "",
+        styleMarks: null,
+      }
+    : pickStyleMix({
+        usedStyles,
+        usedPalettes,
+        usedCompositions,
+      });
   const startingDirection = mix.startingDirection;
   const styleMarks = mix.styleMarks;
   const factionKits = pickFactionKits();
@@ -496,7 +510,9 @@ export async function runV3(input: RunV3Input = {}): Promise<RunV3Result> {
   const flagged = flags.length > 0;
 
   const imageDataUrl = await toPngDataUrl(bytes);
-  const mixLevel: MixLevelV3 = mix.mixLevel;
+  const mixLevel: MixLevelV3 | "directed" = directedStyle
+    ? "directed"
+    : mix.mixLevel;
   return {
     ok: true,
     version: "v3",

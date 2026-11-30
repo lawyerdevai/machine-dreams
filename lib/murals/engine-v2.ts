@@ -364,9 +364,13 @@ export async function runV2(input: RunV2Input = {}): Promise<RunV2Result> {
       lastSeasonId,
       combatOnly: forceCombat || targetTone === "combat",
     });
-  const styleDirection = pickStyleDirection(usedStyles);
-  const startingDirection = styleDirection.label;
-  const styleMarks = styleMarksOf(styleDirection);
+  // A Directed Style is binding: skip the random style lane entirely.
+  const directedStyle = input.direction?.style?.trim() || undefined;
+  const styleDirection = directedStyle
+    ? null
+    : pickStyleDirection(usedStyles);
+  const startingDirection = styleDirection ? styleDirection.label : "";
+  const styleMarks = styleDirection ? styleMarksOf(styleDirection) : null;
   const figureKit = pickFigureKit();
   const sceneKit = pickSceneKit(usedBeats);
   const normieCast = input.normieCast;

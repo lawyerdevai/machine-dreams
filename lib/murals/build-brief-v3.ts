@@ -7,6 +7,7 @@ import type { SceneKit } from "@/lib/arena-murals-scenes-v3";
 import {
   animationReadyJsonField,
   animationReadySection,
+  allDirectedCastLinesDescribed,
   bindingDirectionSection,
   normalizeDirection,
   type MuralDirection,
@@ -54,15 +55,24 @@ export function buildBriefV3(input: BuildBriefV3Input): string {
     input.usedBeats.length > 0 ? input.usedBeats.join("; ") : "(none yet)";
   const sceneLabel = sceneKitLabelWithoutCamera(input.sceneKit);
 
+  const directed = normalizeDirection(input.direction);
+  const directedCastActive = Boolean(directed?.cast);
+  const directedStyle = directed?.style;
+  const directedCastCountRule = `- Figure count: draw exactly the figures in the BINDING DIRECTION cast, one figure per cast line (a line that gives a count describes that many), and no others: no extra fighters, bystanders, companions, or crowds. Ignore the SCENE KIT cast size and beat wherever they would add a figure.`;
+
   const toneRule = input.forceCombat
     ? `- The tone MUST be combat. The moment MUST be a clash between two sides drawn from this season's war or violence. Show the fight itself.`
     : `- Pick a moment whose tone is ${input.targetTone}. Combat, quiet, and other are equally welcome when asked for; follow the target tone.`;
 
   const matchedCast = hasMatchedNormieCast(input.normieCast);
-  const castSizeRule = matchedCast
+  const castSizeRule = directedCastActive
+    ? directedCastCountRule
+    : matchedCast
     ? `- Figure count: choose the number of figures that best serves the moment. Put matched CAST Normies at the center. Do not force a random cast size.`
     : `- Use the CAST SIZE dealt exactly. Only change it if the season record makes it impossible. A group or crowd means every figure is a distinct individual, each drawn with a different silhouette, scale, and coloring from the faction kits.`;
-  const quietCastRule = matchedCast
+  const quietCastRule = directedCastActive
+    ? `- The target tone is ${input.targetTone}. Ignore the SCENE KIT violence level for this run; choose a quiet or other moment that fits the season. Draw exactly the figures in the BINDING DIRECTION cast and no others. Composition (not camera) shapes the framing.`
+    : matchedCast
     ? `- The target tone is ${input.targetTone}. Ignore the SCENE KIT violence level for this run; choose a quiet or other moment that fits the season. Choose the number of figures that best serves the moment, with matched CAST Normies central. Composition (not camera) shapes the framing.`
     : `- The target tone is ${input.targetTone}. Ignore the SCENE KIT violence level for this run; choose a quiet or other moment that fits the season. SCENE KIT cast may still shape the picture: cast ${input.sceneKit.castSize}. Composition (not camera) shapes the framing.`;
 
@@ -75,13 +85,11 @@ ${castSizeRule} Do not default to two figures grappling face to face. Vary the p
 - Do not reuse these conflict beats: ${usedBeats}.`
       : quietCastRule;
 
-  const styleMarksRule = input.styleMarks
+  const styleMarksRule = input.styleMarks && !directedStyle
     ? `- STYLE MARKS: ${input.styleMarks}. Name these in the imagePrompt right after the medium, before any figure detail.`
     : "";
 
   const fromSource = Boolean(input.season.sourceText?.trim());
-  const directed = normalizeDirection(input.direction);
-  const directedCastActive = Boolean(directed?.cast);
   const castRules =
     fromSource && matchedCast && input.normieCast && !directedCastActive
       ? textPathCastBriefRules(input.normieCast)
@@ -97,13 +105,28 @@ ${castSizeRule} Do not default to two figures grappling face to face. Vary the p
 ${castRules}`
     : "";
 
-  const individualityRule = matchedCast
+  const individualityRule = directedCastActive
+    ? `- Directed cast figures are specific individuals: depict each one exactly as its cast line describes it. There are no unnamed figures. The named character belongs in the moment line and the statement.`
+    : matchedCast
     ? `- Matched CAST Normies are specific individuals: depict them with their type and brief traits. Unnamed figures (if any) are faction types only, not individuals; the named character still belongs in the moment line and the statement when relevant.`
     : `- Show characters as their faction type (Human, Cat, Alien, Agent, Zombie), not as specific individuals; the named character belongs in the moment line and the statement.`;
 
-  const factionKitsRule = matchedCast
+  const factionKitsRule = directedCastActive
+    ? `- FACTION KITS: never apply a kit to a cast line that has a description; that description alone sets the figure's look, and no kit word may add physique, build, age, or color to it. For a cast line with no description, use the kit for that figure's faction for form and scale only.`
+    : matchedCast
     ? `- FACTION KITS: For unnamed figures, use kit A for the first figure of each faction and kit B for the second; if there are more, vary them from A and B. For matched CAST Normies, use the kit that matches their type only for form, scale, and origin scaffolding, then apply their brief traits. When a kit includes an origin, let the origin shape body materials without erasing the Normie's traits. When WILDCARD is present, it overrides the rolled form for unnamed figures only.`
     : `- FACTION KITS: Use kit A for the first figure of each faction and kit B for the second; if there are more, vary them from A and B. Each kit sets that faction's scale, form, color, and features. Follow them, adapting only where the moment demands. When a kit includes an origin, let the origin shape the body, skin, eyes, build, materials, and clothing. When WILDCARD is present, it overrides the rolled form.`;
+
+  const factionKitsLabel =
+    directedCastActive && allDirectedCastLinesDescribed(directed)
+      ? `(no faction kits dealt: every cast line has its own description)`
+      : input.factionKits.label;
+  const figureReuseLine = directedCastActive
+    ? `- Cast figures keep their written descriptions even where they resemble earlier figure looks.`
+    : `- Do not reuse or resemble these figure looks: ${usedFigures}.`;
+  const startingDirectionLine = directedStyle
+    ? `- The visual style is fixed by the BINDING DIRECTION below; no random starting direction is dealt this run. Commit to it fully.`
+    : `- Use the STARTING DIRECTION for the visual style: ${input.startingDirection}. Commit to it fully. Hybrids should feel like one coherent image, not two styles pasted together. If two hybrid styles don't combine naturally, let the stronger one dominate.`;
 
   // bindingDirectionSection returns "" when direction is absent/empty — empty
   // must keep the brief byte-identical to main (see prove-murals-brief-unchanged).
@@ -128,9 +151,9 @@ ${individualityRule}
 - In the imagePrompt, never use the words alien, extraterrestrial, zombie, undead, robot, android, or cyborg. Image models turn those words into one generic stock look. Describe the body directly: skin, limbs, eyes, silhouette, materials, and clothing.
 - A figure's origin or habitat shapes only that figure's body, skin, eyes, build, and clothing. It never changes the setting. The setting, background, and light come only from the season moment. Do not draw the home world, habitat, or scenery of any figure's origin.
 ${factionKitsRule}
-${input.factionKits.label}
-- Do not reuse or resemble these figure looks: ${usedFigures}.
-- Use the STARTING DIRECTION for the visual style: ${input.startingDirection}. Commit to it fully. Hybrids should feel like one coherent image, not two styles pasted together. If two hybrid styles don't combine naturally, let the stronger one dominate.
+${factionKitsLabel}
+${figureReuseLine}
+${startingDirectionLine}
 ${styleMarksRule}${directionBlock}${animationBlock}
 - Whatever the style, it must still read clearly as a scene with figures doing something. Style serves the moment.
 - Craft-based styles (tapestry, mosaic, stained glass, embroidery, quilt, tile) are a way of drawing, not an object. Render them as the flat image itself filling the frame, never as a physical item hanging, lying, or mounted anywhere.
