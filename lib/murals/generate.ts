@@ -16,9 +16,7 @@ import {
   type SeasonRecord,
 } from "./season";
 import {
-  listMuralItems,
   loadHistory,
-  nextSeasonNumber,
   saveHistory,
   saveMuralItem,
   uploadMuralPng,
@@ -56,7 +54,10 @@ async function saveSuccess(
       normieCast?: NormieCastMember[];
       directedScene?: string;
       directedCast?: string;
+      directedStyle?: string;
     };
+    /** True when a Directed Style replaced the random style picks. */
+    styleDirected?: boolean;
   }
 ): Promise<MuralItem> {
   const id = randomUUID().replace(/-/g, "").slice(0, 16);
@@ -104,6 +105,9 @@ async function saveSuccess(
     ...(opts.sourceMeta?.directedCast
       ? { directedCast: opts.sourceMeta.directedCast }
       : {}),
+    ...(opts.sourceMeta?.directedStyle
+      ? { directedStyle: opts.sourceMeta.directedStyle }
+      : {}),
   };
 
   const item: MuralItem = {
@@ -129,8 +133,10 @@ async function saveSuccess(
 
   await saveMuralItem(item);
 
-  const nextStyles =
-    result.version === "v3" && result.styles.length > 0
+  // A Directed Style is not a dealt lane; keep it out of the used-style history.
+  const nextStyles = opts.styleDirected
+    ? history.usedStyles
+    : result.version === "v3" && result.styles.length > 0
       ? [...result.styles, ...history.usedStyles]
       : [result.style, ...history.usedStyles];
   const nextPalettes =
@@ -191,7 +197,10 @@ export async function generateMural(opts?: {
   day?: number;
   /** Directed scene/cast; empty/omitted keeps Auto brief identical to main. */
   direction?: MuralDirection;
-  /** Force v2 or v3; omit for the default 50/50 coin flip. */
+  /**
+   * Force v2 or v3; omit for the default 50/50 coin flip. When a Directed Style
+   * is set and no engine is given, v3 is used.
+   */
   engine?: "v2" | "v3";
 }): Promise<GenerateMuralResult> {
   const history = await loadHistory();
@@ -206,10 +215,15 @@ export async function generateMural(opts?: {
       ? opts.seasonNumber
       : undefined;
 
-  const seasonNumber =
-    kind === "season"
-      ? explicitSeasonNumber ?? nextSeasonNumber(await listMuralItems())
-      : explicitSeasonNumber;
+  // Season is always explicit: never guess or advance a season number.
+  if (kind === "season" && explicitSeasonNumber === undefined) {
+    return {
+      ok: false,
+      error: "Season number is required for a season mural.",
+      attempts: [],
+    };
+  }
+  const seasonNumber = explicitSeasonNumber;
 
   const source =
     typeof opts?.source === "string" ? opts.source.trim() : undefined;
@@ -242,6 +256,8 @@ export async function generateMural(opts?: {
 
   let normieCast: NormieCastMember[] | undefined;
   const directedCastText = direction?.cast;
+  // Directed mode never searches names found in the Source text: a lookup only
+  // happens for a token ID typed on a Cast line.
   if (directedCastText) {
     console.info(`[murals] generate stage=lookup directed starting`);
     try {
@@ -258,7 +274,7 @@ export async function generateMural(opts?: {
       );
       normieCast = [];
     }
-  } else if (source) {
+  } else if (source && !direction) {
     console.info(`[murals] generate stage=lookup starting`);
     try {
       normieCast = await buildNormieCast(source);
@@ -284,6 +300,7 @@ export async function generateMural(opts?: {
           ...(normieCast ? { normieCast } : {}),
           ...(direction?.scene ? { directedScene: direction.scene } : {}),
           ...(direction?.cast ? { directedCast: direction.cast } : {}),
+          ...(direction?.style ? { directedStyle: direction.style } : {}),
         }
       : undefined;
 
@@ -291,9 +308,11 @@ export async function generateMural(opts?: {
     const engine =
       opts?.engine === "v2" || opts?.engine === "v3"
         ? opts.engine
-        : Math.random() < 0.5
-          ? "v2"
-          : "v3";
+        : direction?.style
+          ? "v3"
+          : Math.random() < 0.5
+            ? "v2"
+            : "v3";
     const shared = {
       lastSeasonId: history.lastSeasonId,
       season,
@@ -333,6 +352,7 @@ export async function generateMural(opts?: {
         ...(seasonNumber !== undefined ? { seasonNumber } : {}),
         ...(day !== undefined ? { day } : {}),
         ...(sourceMeta ? { sourceMeta } : {}),
+        ...(direction?.style ? { styleDirected: true } : {}),
       });
       return { ok: true, item };
     } catch (error) {

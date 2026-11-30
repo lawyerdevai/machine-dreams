@@ -7,6 +7,11 @@ export type MuralKind = "season" | "moment";
 
 export type NormieCastStatus =
   | "matched"
+  /**
+   * Directed cast line with a custom name (no token ID). Not looked up; the
+   * admin's own description is the only source for the figure.
+   */
+  | "custom"
   | "ambiguous"
   | "not_found"
   | "error";
@@ -70,6 +75,8 @@ export type MuralGeneratorRecord = {
   directedScene?: string;
   /** Directed-mode cast text, one Name: description per line (admin / internal). */
   directedCast?: string;
+  /** Directed-mode binding style text (admin / internal only). */
+  directedStyle?: string;
   /**
    * Optional looping video for the viewing room. Public surfaces may expose
    * this subset; omit on records without motion.

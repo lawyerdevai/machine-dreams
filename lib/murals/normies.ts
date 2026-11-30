@@ -355,8 +355,10 @@ export async function buildNormieCast(
 }
 
 /**
- * Directed Cast row only: resolve a whole-number token id via identity, or a
- * name via the existing search path. Does not affect Auto / source extraction.
+ * Directed Cast row only: resolve a whole-number token id via identity. A name
+ * is NOT looked up (no search by name, so it can never match a different
+ * Normie); it stays a custom figure described only by the admin's text. Does
+ * not affect Auto / source extraction.
  */
 async function lookupDirectedCastQuery(
   query: string
@@ -394,15 +396,15 @@ async function lookupDirectedCastQuery(
     }
   }
 
-  const [member] = await buildNormieCastFromNames([query]);
-  return member ?? { name: query, status: "not_found" as const };
+  return { name: query, status: "custom" as const };
 }
 
 /**
- * Directed cast: look up each Name / token ID: description line. Matched
- * Normies keep full API traits on the record; the brief uses
- * directedDescription instead. Type comes from the description when stated,
- * otherwise from the API. Token IDs resolve via /agents/identity/{tokenId}.
+ * Directed cast: one Name / token ID: description line per figure. Only a
+ * token ID triggers a lookup (/agents/identity/{tokenId}); matched Normies keep
+ * full API traits on the record, and the brief uses directedDescription
+ * instead. A custom name is never searched. Type comes from the description
+ * when stated, otherwise from the API (token IDs only).
  */
 export async function buildDirectedNormieCast(
   castText: string

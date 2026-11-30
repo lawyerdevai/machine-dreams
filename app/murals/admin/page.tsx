@@ -2,6 +2,7 @@
 
 import { upload } from "@vercel/blob/client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DIRECTED_STYLE_MAX } from "@/lib/murals/direction";
 import { newMotionBlobPath } from "@/lib/murals/ns";
 import type {
   GenerateAttemptFailure,
@@ -147,7 +148,9 @@ function metaSeasonName(item: MuralItem): string | null {
 
 function castDetails(cast: NormieCastMember[] | undefined) {
   const list = cast ?? [];
-  const unmatched = list.filter((m) => m.status !== "matched");
+  const unmatched = list.filter(
+    (m) => m.status !== "matched" && m.status !== "custom"
+  );
   return { list, unmatched };
 }
 
@@ -186,15 +189,18 @@ export default function MuralsAdminPage() {
   const [generateMode, setGenerateMode] = useState<"auto" | "directed">(
     "auto"
   );
-  const [engineChoice, setEngineChoice] = useState<"random" | "v2" | "v3">(
-    "random"
-  );
+  // null = the admin has not touched the dropdown; the default then depends on
+  // whether a Directed Style is set (v3) or not (Random).
+  const [engineChoice, setEngineChoice] = useState<
+    "random" | "v2" | "v3" | null
+  >(null);
   const [sourceKind, setSourceKind] = useState<MuralKind>("moment");
   const [sourceSeason, setSourceSeason] = useState("");
   const [sourceDay, setSourceDay] = useState("");
   const [sourceText, setSourceText] = useState("");
   const [sourceFocus, setSourceFocus] = useState("");
   const [directedScene, setDirectedScene] = useState("");
+  const [directedStyle, setDirectedStyle] = useState("");
   const [castLines, setCastLines] = useState<CastLineRow[]>([emptyCastLine()]);
   const [describeBusyId, setDescribeBusyId] = useState<string | null>(null);
   const castFileInputsRef = useRef<Record<string, HTMLInputElement | null>>(
@@ -209,9 +215,21 @@ export default function MuralsAdminPage() {
   const [importDetails, setImportDetails] = useState("");
   const [importing, setImporting] = useState(false);
   const stopBatchRef = useRef(false);
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
   const nextSeasonPrefill = nextSeasonFromItems(items);
+  const styleActive =
+    generateMode === "directed" && directedStyle.trim().length > 0;
+  const engineSelected: "random" | "v2" | "v3" =
+    engineChoice ?? (styleActive ? "v3" : "random");
+
+  /** Engine field for a generate request; Random is explicit when a Style is set. */
+  function engineField(withStyle: boolean): {
+    engine?: "random" | "v2" | "v3";
+  } {
+    if (engineSelected === "random") {
+      return withStyle ? { engine: "random" } : {};
+    }
+    return { engine: engineSelected };
+  }
 
   const lockAdmin = useCallback(() => {
     try {
@@ -260,9 +278,6 @@ export default function MuralsAdminPage() {
       const data = (await res.json()) as { ok?: boolean; items?: MuralItem[] };
       const list = Array.isArray(data.items) ? data.items : [];
       setItems(list);
-      setSourceSeason((prev) =>
-        prev.trim() ? prev : String(nextSeasonFromItems(list))
-      );
       const nextDrafts: Record<string, RowDraft> = {};
       for (const item of list) {
         nextDrafts[item.id] = draftFromItem(item);
@@ -316,6 +331,7 @@ export default function MuralsAdminPage() {
     focus?: string;
     scene?: string;
     cast?: string;
+    style?: string;
     engine?: "random" | "v2" | "v3";
   }): Promise<{
     ok: boolean;
@@ -381,7 +397,7 @@ export default function MuralsAdminPage() {
     try {
       const result = await requestGenerate({
         kind: "moment",
-        ...(engineChoice === "random" ? {} : { engine: engineChoice }),
+        ...engineField(false),
       });
       if (!result.ok || !result.item) {
         setNotice(result.error ?? "Generate failed.");
@@ -461,6 +477,7 @@ export default function MuralsAdminPage() {
     const scene = directedScene.trim();
     const cast = serializeCastLines(castLines);
     const directed = generateMode === "directed";
+    const style = directedStyle.trim();
     if (!directed && !source) {
       setNotice("Paste source text first.");
       setFailedAttempts([]);
@@ -473,10 +490,14 @@ export default function MuralsAdminPage() {
     }
     let seasonNumber: number | undefined;
     if (sourceKind === "season") {
+      // Season is explicit: no guessing, no auto-advance.
       const seasonRaw = sourceSeason.trim();
-      seasonNumber = seasonRaw
-        ? Number(seasonRaw)
-        : nextSeasonFromItems(itemsRef.current);
+      if (!seasonRaw) {
+        setNotice("Enter a Season number (it is never filled in for you).");
+        setFailedAttempts([]);
+        return;
+      }
+      seasonNumber = Number(seasonRaw);
       if (!Number.isInteger(seasonNumber) || seasonNumber < 1) {
         setNotice("Season number must be a positive integer.");
         setFailedAttempts([]);
@@ -509,7 +530,8 @@ export default function MuralsAdminPage() {
         ...(focus ? { focus } : {}),
         ...(directed && scene ? { scene } : {}),
         ...(directed && cast ? { cast } : {}),
-        ...(engineChoice === "random" ? {} : { engine: engineChoice }),
+        ...(directed && style ? { style } : {}),
+        ...engineField(Boolean(directed && style)),
       });
       if (!result.ok || !result.item) {
         setNotice(result.error ?? "Generate failed.");
@@ -518,7 +540,7 @@ export default function MuralsAdminPage() {
       }
       upsertItem(result.item);
       if (sourceKind === "season" && seasonNumber !== undefined) {
-        setSourceSeason(String(seasonNumber + 1));
+        setNotice(`Filed under Season ${seasonNumber}.`);
       }
       if (isDevEnv() && autoApprove) {
         await approveItem(result.item.id);
@@ -551,7 +573,7 @@ export default function MuralsAdminPage() {
         try {
           const result = await requestGenerate({
             kind: "moment",
-            ...(engineChoice === "random" ? {} : { engine: engineChoice }),
+            ...engineField(false),
           });
           if (!result.ok || !result.item) {
             failed += 1;
@@ -850,9 +872,6 @@ export default function MuralsAdminPage() {
     );
   }
 
-  const seasonInputValue =
-    sourceSeason.trim() || String(nextSeasonPrefill || 1);
-
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-8 px-6 py-12 text-[#0a0a0a]">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -921,7 +940,7 @@ export default function MuralsAdminPage() {
         <label className="flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
           Engine
           <select
-            value={engineChoice}
+            value={engineSelected}
             disabled={generateBusy}
             onChange={(e) => {
               const v = e.target.value;
@@ -938,16 +957,18 @@ export default function MuralsAdminPage() {
         </label>
         {sourceKind === "season" ? (
           <label className="flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
-            Season number
+            Season number (required)
             <input
               type="number"
               min={1}
               step={1}
               inputMode="numeric"
-              value={seasonInputValue}
+              value={sourceSeason}
               disabled={generateBusy}
+              required
+              placeholder={`Required (next unused: ${nextSeasonPrefill})`}
               onChange={(e) => setSourceSeason(e.target.value)}
-              className="w-28 border border-[#0a0a0a] bg-transparent px-2 py-1 font-mono text-sm normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
+              className="w-56 border border-[#0a0a0a] bg-transparent px-2 py-1 font-mono text-sm normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
             />
           </label>
         ) : null}
@@ -980,6 +1001,21 @@ export default function MuralsAdminPage() {
                 onChange={(e) => setDirectedScene(e.target.value)}
                 className="border border-[#0a0a0a] bg-transparent px-2 py-1 font-serif text-base normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
               />
+            </label>
+            <label className="flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
+              Style (optional)
+              <textarea
+                value={directedStyle}
+                disabled={generateBusy}
+                maxLength={DIRECTED_STYLE_MAX}
+                rows={3}
+                placeholder="Binding style, medium and palette. When filled, no random style is dealt and the engine defaults to v3."
+                onChange={(e) => setDirectedStyle(e.target.value)}
+                className="border border-[#0a0a0a] bg-transparent px-2 py-1 font-serif text-base normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
+              />
+              <span className="normal-case tracking-normal">
+                {directedStyle.length}/{DIRECTED_STYLE_MAX}
+              </span>
             </label>
             <div className="flex flex-col gap-2">
               <p className="font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
@@ -1662,7 +1698,9 @@ export default function MuralsAdminPage() {
                       </p>
                     );
                   })()}
-                  {item.record.directedScene || item.record.directedCast ? (
+                  {item.record.directedScene ||
+                  item.record.directedCast ||
+                  item.record.directedStyle ? (
                     <div className="border border-[#0a0a0a] bg-[#faf7f0] p-3 font-mono text-[0.6875rem] leading-relaxed text-[#333]">
                       <p className="mb-2 uppercase tracking-[0.08em] text-[#666]">
                         Directed
@@ -1671,6 +1709,12 @@ export default function MuralsAdminPage() {
                         <p>
                           <span className="text-[#666]">Scene: </span>
                           {item.record.directedScene}
+                        </p>
+                      ) : null}
+                      {item.record.directedStyle ? (
+                        <p className="mt-2">
+                          <span className="text-[#666]">Style: </span>
+                          {item.record.directedStyle}
                         </p>
                       ) : null}
                       {item.record.directedCast ? (
