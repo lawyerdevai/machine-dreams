@@ -8,7 +8,7 @@ import "server-only";
  * Replicate URLs and are not uploaded to Vercel Blob.
  */
 
-import { anthropic, generateImage, parseClaudeJson } from "@/lib/ai";
+import { anthropic, CLAUDE_MODEL, CLAUDE_THINKING_OFF, generateImage, parseClaudeJson } from "@/lib/ai";
 import { ARTWORK_CREATION_ERROR_CODE } from "@/lib/artwork-creation-messages";
 import { getAgentInfo, getBurnHistory } from "@/lib/normies";
 import type { CreationPayload } from "@/lib/types";
@@ -99,7 +99,8 @@ export async function createArtworkTestPreview(
         ?.attributes ?? {};
 
     const message = await anthropic.messages.create({
-      model: "claude-sonnet-4-5",
+      model: CLAUDE_MODEL,
+      thinking: CLAUDE_THINKING_OFF,
       max_tokens: 2048,
       system: agentInfo.systemPrompt ?? "",
       messages: [

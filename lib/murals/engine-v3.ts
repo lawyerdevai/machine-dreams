@@ -2,7 +2,7 @@
  * Arena Murals engine v3. Used by the dev route and generateMural.
  */
 import sharp from "sharp";
-import { anthropic, generateImage, parseClaudeJson } from "@/lib/ai";
+import { anthropic, CLAUDE_MODEL, CLAUDE_THINKING_OFF, generateImage, parseClaudeJson } from "@/lib/ai";
 import { pickDummySeasonV2, seasonIdOfV2 } from "@/lib/arena-murals-dummy-v2";
 import {
   pickFactionKits,
@@ -211,7 +211,8 @@ async function requestBrief(input: {
   direction?: MuralDirection;
 }): Promise<UnifiedBriefV3 | null> {
   const message = await anthropic.messages.create({
-    model: "claude-sonnet-4-5",
+    model: CLAUDE_MODEL,
+    thinking: CLAUDE_THINKING_OFF,
     max_tokens: 2048,
     messages: [
       {
@@ -264,7 +265,8 @@ async function checkImage(bytes: Buffer): Promise<VisionFlags> {
     .toBuffer();
 
   const message = await anthropic.messages.create({
-    model: "claude-sonnet-4-5",
+    model: CLAUDE_MODEL,
+    thinking: CLAUDE_THINKING_OFF,
     max_tokens: 256,
     messages: [
       {
