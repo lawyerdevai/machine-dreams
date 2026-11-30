@@ -56,6 +56,7 @@ async function saveSuccess(
       directedCast?: string;
       directedStyle?: string;
     };
+    motionBrief?: string;
     /** True when a Directed Style replaced the random style picks. */
     styleDirected?: boolean;
   }
@@ -105,6 +106,7 @@ async function saveSuccess(
     ...(opts.sourceMeta?.directedCast
       ? { directedCast: opts.sourceMeta.directedCast }
       : {}),
+    ...(opts.motionBrief ? { motionBrief: opts.motionBrief } : {}),
     ...(opts.sourceMeta?.directedStyle
       ? { directedStyle: opts.sourceMeta.directedStyle }
       : {}),
@@ -202,6 +204,8 @@ export async function generateMural(opts?: {
    * is set and no engine is given, v3 is used.
    */
   engine?: "v2" | "v3";
+  /** Animation-ready composition + motionBrief; off/omitted = unchanged prompts. */
+  animationReady?: boolean;
 }): Promise<GenerateMuralResult> {
   const history = await loadHistory();
   const attempts: GenerateAttemptFailure[] = [];
@@ -233,6 +237,7 @@ export async function generateMural(opts?: {
       : undefined;
 
   const direction = normalizeDirection(opts?.direction);
+  const animationReady = Boolean(opts?.animationReady);
 
   const explicitDay =
     typeof opts?.day === "number" &&
@@ -322,6 +327,7 @@ export async function generateMural(opts?: {
       usedBeats: history.usedBeats,
       ...(normieCast ? { normieCast } : {}),
       ...(direction ? { direction } : {}),
+      ...(animationReady ? { animationReady: true } : {}),
     };
 
     const result =
@@ -352,6 +358,7 @@ export async function generateMural(opts?: {
         ...(seasonNumber !== undefined ? { seasonNumber } : {}),
         ...(day !== undefined ? { day } : {}),
         ...(sourceMeta ? { sourceMeta } : {}),
+        ...(result.motionBrief ? { motionBrief: result.motionBrief } : {}),
         ...(direction?.style ? { styleDirected: true } : {}),
       });
       return { ok: true, item };
