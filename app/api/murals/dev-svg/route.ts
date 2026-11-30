@@ -3,7 +3,7 @@
  */
 import { NextResponse } from "next/server";
 import sharp from "sharp";
-import { anthropic, parseClaudeJson } from "@/lib/ai";
+import { anthropic, CLAUDE_MODEL, CLAUDE_THINKING_OFF, parseClaudeJson } from "@/lib/ai";
 import {
   formatSeasonRecord,
   pickDummySeason,
@@ -88,7 +88,8 @@ function parseBrief(text: string): SvgBrief | null {
 
 async function requestBrief(season: DummySeason): Promise<SvgBrief | null> {
   const message = await anthropic.messages.create({
-    model: "claude-sonnet-4-5",
+    model: CLAUDE_MODEL,
+    thinking: CLAUDE_THINKING_OFF,
     max_tokens: 8000,
     messages: [
       {

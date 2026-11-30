@@ -3,7 +3,7 @@
  */
 import { NextResponse } from "next/server";
 import sharp from "sharp";
-import { anthropic, generateImage, parseClaudeJson } from "@/lib/ai";
+import { anthropic, CLAUDE_MODEL, CLAUDE_THINKING_OFF, generateImage, parseClaudeJson } from "@/lib/ai";
 import {
   DUMMY_SEASONS,
   formatSeasonRecord,
@@ -134,7 +134,8 @@ async function requestBrief(input: {
   startingDirection: string;
 }): Promise<UnifiedBrief | null> {
   const message = await anthropic.messages.create({
-    model: "claude-sonnet-4-5",
+    model: CLAUDE_MODEL,
+    thinking: CLAUDE_THINKING_OFF,
     max_tokens: 2048,
     messages: [
       {
@@ -174,7 +175,8 @@ async function checkImage(bytes: Buffer): Promise<{
     .toBuffer();
 
   const message = await anthropic.messages.create({
-    model: "claude-sonnet-4-5",
+    model: CLAUDE_MODEL,
+    thinking: CLAUDE_THINKING_OFF,
     max_tokens: 256,
     messages: [
       {

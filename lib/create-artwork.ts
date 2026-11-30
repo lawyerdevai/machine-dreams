@@ -1,6 +1,6 @@
 import "server-only";
 
-import { anthropic, generateImage, parseClaudeJson } from "@/lib/ai";
+import { anthropic, CLAUDE_MODEL, CLAUDE_THINKING_OFF, generateImage, parseClaudeJson } from "@/lib/ai";
 import { ARTWORK_CREATION_ERROR_CODE } from "@/lib/artwork-creation-messages";
 import { getAgentInfo, getBurnHistory } from "@/lib/normies";
 import { getArtworkRaw, saveArtwork } from "@/lib/redis";
@@ -104,7 +104,8 @@ export async function generateCreationPayload(
       ?.attributes ?? {};
 
   const message = await anthropic.messages.create({
-    model: "claude-sonnet-4-5",
+    model: CLAUDE_MODEL,
+    thinking: CLAUDE_THINKING_OFF,
     max_tokens: 2048,
     system: agentInfo.systemPrompt ?? "",
     messages: [

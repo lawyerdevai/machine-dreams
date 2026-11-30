@@ -4,6 +4,24 @@ import Anthropic from "@anthropic-ai/sdk";
 import Replicate from "replicate";
 
 export const anthropic = new Anthropic();
+
+/**
+ * Claude model for Murals and Artwork calls (Sonnet). One place to change when
+ * a model is retired; override per environment with ANTHROPIC_MODEL.
+ */
+export const CLAUDE_MODEL = process.env.ANTHROPIC_MODEL?.trim() || "claude-sonnet-5-5";
+
+/**
+ * Sonnet 5.x thinks by default, and thinking tokens count against max_tokens,
+ * which truncated the JSON replies. Keep the old no-thinking behavior. The API
+ * rejects {"type":"disabled"} on 5.x and wants "between_tools" instead. The
+ * installed SDK types predate it, hence the cast.
+ */
+export const CLAUDE_THINKING_OFF = (
+  /^claude-[a-z]+-[5-9]/.test(CLAUDE_MODEL)
+    ? { type: "between_tools" }
+    : { type: "disabled" }
+) as unknown as { type: "disabled" };
 export const replicate = new Replicate({ auth: process.env.REPLICATE_API_TOKEN });
 
 export function parseClaudeJson<T>(text: string): T {
