@@ -77,6 +77,18 @@ export type MuralGeneratorRecord = {
   directedCast?: string;
   /** Directed-mode binding style text (admin / internal only). */
   directedStyle?: string;
+  /** Directed-mode binding notes (admin / internal only). */
+  directedNotes?: string;
+  /**
+   * The exact final prompt sent to the image model (admin / internal only).
+   * Absent on murals generated before prompts were stored.
+   */
+  imagePrompt?: string;
+  /**
+   * Brief writer output as returned, before the style suffix was appended
+   * (admin / internal only).
+   */
+  brief?: { title: string; caption: string; imagePrompt: string };
   /**
    * Optional looping video for the viewing room. Public surfaces may expose
    * this subset; omit on records without motion.

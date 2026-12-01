@@ -1,17 +1,21 @@
 import { NextResponse } from "next/server";
-import { DIRECTED_STYLE_MAX } from "@/lib/murals/direction";
+import { parseDirectedCastLines } from "@/lib/murals/direction";
 import { generateMural } from "@/lib/murals/generate";
+import {
+  CAST_DESCRIPTION_MAX,
+  CAST_NAME_MAX,
+  CAST_TOTAL_MAX,
+  FOCUS_MAX,
+  NOTES_MAX,
+  SCENE_MAX,
+  SOURCE_MAX,
+  STYLE_MAX,
+} from "@/lib/murals/limits";
 import type { MuralKind } from "@/lib/murals/types";
 import { requireMuralsAdmin } from "../guard";
 
 /** Matches app/api/datagrams/generate and app/api/datagrams/dev (highest in repo). */
 export const maxDuration = 300;
-
-const SOURCE_MAX = 12000;
-const FOCUS_MAX = 200;
-const SCENE_MAX = 1000;
-const CAST_MAX = 4000;
-const STYLE_MAX = DIRECTED_STYLE_MAX;
 
 export async function POST(request: Request) {
   const denied = await requireMuralsAdmin(request);
@@ -97,13 +101,31 @@ export async function POST(request: Request) {
     let directedCast: string | undefined;
     if (typeof body?.cast === "string") {
       const trimmedCast = body.cast.trim();
-      if (trimmedCast.length > CAST_MAX) {
+      if (trimmedCast.length > CAST_TOTAL_MAX) {
         return NextResponse.json(
           {
-            error: `Cast is too long (${trimmedCast.length} characters). Maximum is ${CAST_MAX}.`,
+            error: `Cast is too long (${trimmedCast.length} characters). Maximum is ${CAST_TOTAL_MAX}.`,
           },
           { status: 400 }
         );
+      }
+      for (const line of parseDirectedCastLines(trimmedCast)) {
+        if (line.name.length > CAST_NAME_MAX) {
+          return NextResponse.json(
+            {
+              error: `Cast name "${line.name.slice(0, 20)}…" is too long (${line.name.length} characters). Maximum is ${CAST_NAME_MAX}.`,
+            },
+            { status: 400 }
+          );
+        }
+        if (line.description.length > CAST_DESCRIPTION_MAX) {
+          return NextResponse.json(
+            {
+              error: `Cast description for "${line.name}" is too long (${line.description.length} characters). Maximum is ${CAST_DESCRIPTION_MAX}.`,
+            },
+            { status: 400 }
+          );
+        }
       }
       if (trimmedCast) directedCast = trimmedCast;
     }
@@ -122,6 +144,20 @@ export async function POST(request: Request) {
       if (trimmedStyle) directedStyle = trimmedStyle;
     }
 
+    let directedNotes: string | undefined;
+    if (typeof body?.notes === "string") {
+      const trimmedNotes = body.notes.trim();
+      if (trimmedNotes.length > NOTES_MAX) {
+        return NextResponse.json(
+          {
+            error: `Notes are too long (${trimmedNotes.length} characters). Maximum is ${NOTES_MAX}.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (trimmedNotes) directedNotes = trimmedNotes;
+    }
+
     if (kind === "season" && seasonNumber === undefined) {
       return NextResponse.json(
         { error: "Season number is required for a season mural." },
@@ -130,11 +166,12 @@ export async function POST(request: Request) {
     }
 
     const direction =
-      directedScene || directedCast || directedStyle
+      directedScene || directedCast || directedStyle || directedNotes
         ? {
             ...(directedScene ? { scene: directedScene } : {}),
             ...(directedCast ? { cast: directedCast } : {}),
             ...(directedStyle ? { style: directedStyle } : {}),
+            ...(directedNotes ? { notes: directedNotes } : {}),
           }
         : undefined;
 

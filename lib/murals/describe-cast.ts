@@ -2,6 +2,7 @@ import "server-only";
 
 import sharp from "sharp";
 import { anthropic, CLAUDE_MODEL, CLAUDE_THINKING_OFF } from "@/lib/ai";
+import { CAST_DESCRIPTION_MAX } from "./limits";
 import { lookupNormie } from "./normies";
 
 /** Raster image used for vision describe (1000×1000 PNG from Normies API). */
@@ -121,5 +122,5 @@ export async function describeCharacterFromImage(
   const text =
     block && block.type === "text" ? block.text.trim().replace(/\s+/g, " ") : "";
   if (!text) throw new Error("Claude returned an empty description.");
-  return text.slice(0, 500);
+  return text.slice(0, CAST_DESCRIPTION_MAX);
 }

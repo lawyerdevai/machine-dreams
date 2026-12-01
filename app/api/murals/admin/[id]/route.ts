@@ -1,6 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import type { FrameKind } from "@/lib/murals/frame";
+import { CAPTION_MAX } from "@/lib/murals/limits";
 import { isMotionPathForMural } from "@/lib/murals/ns";
 import { deleteMuralItem, updateMuralItem } from "@/lib/murals/store";
 import type { MuralKind, MuralMotion, MuralStatus } from "@/lib/murals/types";
@@ -97,7 +98,19 @@ export async function PATCH(
   } = {};
 
   if (typeof body?.title === "string") patch.title = body.title;
-  if (typeof body?.caption === "string") patch.caption = body.caption;
+  if (typeof body?.caption === "string") {
+    // Same limit as create; never cut silently.
+    const captionLength = body.caption.trim().replace(/\s+/g, " ").length;
+    if (captionLength > CAPTION_MAX) {
+      return NextResponse.json(
+        {
+          error: `Caption is too long (${captionLength} characters). Maximum is ${CAPTION_MAX}.`,
+        },
+        { status: 400 }
+      );
+    }
+    patch.caption = body.caption;
+  }
   if (
     typeof body?.frameKind === "string" &&
     (FRAME_KINDS as readonly string[]).includes(body.frameKind)

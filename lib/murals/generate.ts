@@ -55,6 +55,7 @@ async function saveSuccess(
       directedScene?: string;
       directedCast?: string;
       directedStyle?: string;
+      directedNotes?: string;
     };
     /** True when a Directed Style replaced the random style picks. */
     styleDirected?: boolean;
@@ -108,6 +109,11 @@ async function saveSuccess(
     ...(opts.sourceMeta?.directedStyle
       ? { directedStyle: opts.sourceMeta.directedStyle }
       : {}),
+    ...(opts.sourceMeta?.directedNotes
+      ? { directedNotes: opts.sourceMeta.directedNotes }
+      : {}),
+    imagePrompt: result.imagePrompt,
+    brief: result.briefOutput,
   };
 
   const item: MuralItem = {
@@ -232,7 +238,12 @@ export async function generateMural(opts?: {
       ? opts.focus.trim()
       : undefined;
 
-  const direction = normalizeDirection(opts?.direction);
+  // With a Source, Focus travels in the season record's FOCUS line. Without
+  // one it has nowhere to go, so it joins the binding direction instead of
+  // being dropped.
+  const direction = normalizeDirection(
+    !source && focus ? { ...opts?.direction, focus } : opts?.direction
+  );
 
   const explicitDay =
     typeof opts?.day === "number" &&
@@ -301,6 +312,7 @@ export async function generateMural(opts?: {
           ...(direction?.scene ? { directedScene: direction.scene } : {}),
           ...(direction?.cast ? { directedCast: direction.cast } : {}),
           ...(direction?.style ? { directedStyle: direction.style } : {}),
+          ...(direction?.notes ? { directedNotes: direction.notes } : {}),
         }
       : undefined;
 
