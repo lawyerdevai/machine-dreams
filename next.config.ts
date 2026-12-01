@@ -8,6 +8,9 @@ const baseOrgAccountStub = path.join(rootDir, "lib/stubs/base-org-account");
 
 const nextConfig: NextConfig = {
   images: {
+    // Default is 75 only. 90 must be listed or the detail image is rejected.
+    // 40 and 60 still resolve to 75, so the grids stay as they are.
+    qualities: [75, 90],
     remotePatterns: [
       {
         protocol: "https",
