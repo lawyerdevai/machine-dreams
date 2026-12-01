@@ -3,8 +3,10 @@
  * Empty / missing scene+cast must be a no-op so Auto briefs stay identical.
  */
 
+import { STYLE_MAX } from "./limits";
+
 /** Max length of the Directed Style field (admin form + API). */
-export const DIRECTED_STYLE_MAX = 600;
+export const DIRECTED_STYLE_MAX = STYLE_MAX;
 
 export type MuralDirection = {
   scene?: string;
@@ -14,6 +16,16 @@ export type MuralDirection = {
    * style lane (v2) or style mix dials (v3) are skipped for the run.
    */
   style?: string;
+  /**
+   * Extra binding requirements in the admin's own words (anything that does
+   * not belong in Scene, Cast or Style).
+   */
+  notes?: string;
+  /**
+   * One-line focus. Only carried here when there is no Source: with a Source it
+   * travels in the season record's FOCUS line instead.
+   */
+  focus?: string;
 };
 
 export type DirectedCastLine = {
@@ -36,7 +48,7 @@ export function parseDirectedTokenId(raw: string): number | null {
   return n;
 }
 
-/** Trim and drop empties; returns undefined when scene, cast, and style are all blank. */
+/** Trim and drop empties; returns undefined when every field is blank. */
 export function normalizeDirection(
   direction?: MuralDirection | null
 ): MuralDirection | undefined {
@@ -46,11 +58,17 @@ export function normalizeDirection(
   const cast = typeof direction.cast === "string" ? direction.cast.trim() : "";
   const style =
     typeof direction.style === "string" ? direction.style.trim() : "";
-  if (!scene && !cast && !style) return undefined;
+  const notes =
+    typeof direction.notes === "string" ? direction.notes.trim() : "";
+  const focus =
+    typeof direction.focus === "string" ? direction.focus.trim() : "";
+  if (!scene && !cast && !style && !notes && !focus) return undefined;
   return {
     ...(scene ? { scene } : {}),
     ...(cast ? { cast } : {}),
     ...(style ? { style } : {}),
+    ...(notes ? { notes } : {}),
+    ...(focus ? { focus } : {}),
   };
 }
 
@@ -103,22 +121,52 @@ type BindingCastMember = {
   status: string;
 };
 
-function bindingHeaderWithStyle(d: MuralDirection): string {
-  const parts = [d.scene ? "scene" : "", d.cast ? "cast" : "", "style"].filter(
-    Boolean
-  );
-  const list =
-    parts.length === 1
-      ? parts[0]!
-      : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+function joinList(parts: string[]): string {
+  return parts.length === 1
+    ? parts[0]!
+    : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
+/**
+ * Header used whenever the direction carries more than scene and cast
+ * (style, notes or focus). Scene+cast only keeps its original wording.
+ */
+function bindingHeaderGeneral(d: MuralDirection): string {
+  const parts = [
+    d.scene ? "scene" : "",
+    d.cast ? "cast" : "",
+    d.style ? "style" : "",
+    d.notes ? "notes" : "",
+    d.focus ? "focus" : "",
+  ].filter(Boolean);
+  const list = joinList(parts);
+  const keepParts: string[] = [];
+  if (d.scene || d.cast) {
+    keepParts.push(
+      "do not substitute, add, or drop the named characters or the required event"
+    );
+  }
+  if (d.style) keepParts.push("do not replace the style");
   const keep =
-    d.scene || d.cast
-      ? " Do not substitute, add, or drop the named characters or the required event, and do not replace the style."
-      : " Do not replace the style.";
+    keepParts.length > 0
+      ? ` ${keepParts.join(", and ").replace(/^./, (c) => c.toUpperCase())}.`
+      : "";
   return `- BINDING DIRECTION (requirements, not suggestions). The ${list} below ${
     parts.length === 1 ? "is a binding requirement" : "are binding requirements"
-  } for the picture.${keep} Composition and texture remain free to choose.`;
+  } for the picture.${keep} ${
+    d.style
+      ? "Composition and texture remain free to choose."
+      : "Style, palette, medium, composition, and texture remain free to choose."
+  }`;
 }
+
+/**
+ * Fidelity rule for concrete details in the scene and cast. Added whenever the
+ * direction has a scene or a cast, so the brief writer does not drop or reword
+ * what the admin wrote (held objects and clothing above all).
+ */
+const FIDELITY_LINE =
+  "- FIDELITY (binding): every concrete detail in the scene and cast descriptions above must appear in the imagePrompt, in the admin's own wording as closely as possible. This applies above all to held objects (and which hand holds what) and to clothing, and equally to any other named prop, pose or place. Do not summarise a detail away, do not paraphrase it into something vaguer, and do not move a detail later in the imagePrompt than where the admin wrote it relative to the other details: keep the admin's order. The banned-word rule for the imagePrompt still applies and is the only permitted exception.";
 
 /**
  * BINDING DIRECTION block inserted after style (and cast) rules.
@@ -136,8 +184,8 @@ export function bindingDirectionSection(
   if (!d) return "";
 
   const lines: string[] = [
-    d.style
-      ? bindingHeaderWithStyle(d)
+    d.style || d.notes || d.focus
+      ? bindingHeaderGeneral(d)
       : `- BINDING DIRECTION (requirements, not suggestions). The scene and cast below are binding requirements for the picture: do not substitute, add, or drop the named characters or the required event. Style, palette, medium, composition, and texture remain free to choose.`,
   ];
   if (d.scene) {
@@ -165,6 +213,17 @@ export function bindingDirectionSection(
     lines.push(
       `- Required cast (use exactly these characters; choose only how they are arranged). Each line below is one figure, and these are the only figures in the picture: add no other fighters, bystanders, companions, or crowds, and let no scene beat add a figure. Where a line has a description, put that description into the imagePrompt as written: keep every word of it, and add no physique, build, age, body-type, or skin, flesh, hair, or clothing color words that the description does not give. The only words you may change are the banned faction words (see the rule on those words), which you replace with a plain description of the body.\n${castBody}`
     );
+  }
+  if (d.scene || d.cast) {
+    lines.push(FIDELITY_LINE);
+  }
+  if (d.notes) {
+    lines.push(
+      `- Required notes (binding, in the admin's own words; follow them together with the scene and cast, and keep every concrete detail in them in the imagePrompt): ${d.notes}`
+    );
+  }
+  if (d.focus) {
+    lines.push(`- Required focus (build the picture around this): ${d.focus}`);
   }
   if (d.style) {
     lines.push(

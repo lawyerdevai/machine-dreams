@@ -2,6 +2,7 @@ import { del, put } from "@vercel/blob";
 import { redis } from "@/lib/redis";
 import { blobPath, historyKey, indexKey, itemKey, NS } from "./ns";
 import type { FrameKind } from "./frame";
+import { CAPTION_MAX } from "./limits";
 import type {
   MuralHistory,
   MuralItem,
@@ -115,7 +116,7 @@ export async function updateMuralItem(
     next.title = patch.title.trim().replace(/\s+/g, " ").slice(0, 120);
   }
   if (typeof patch.caption === "string") {
-    next.caption = patch.caption.trim().replace(/\s+/g, " ").slice(0, 220);
+    next.caption = patch.caption.trim().replace(/\s+/g, " ").slice(0, CAPTION_MAX);
   }
   if (patch.frameKind) next.frameKind = patch.frameKind;
   if (patch.kind === "season" || patch.kind === "moment") {

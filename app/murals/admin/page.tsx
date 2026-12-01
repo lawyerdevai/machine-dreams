@@ -1,8 +1,24 @@
 "use client";
 
 import { upload } from "@vercel/blob/client";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { DIRECTED_STYLE_MAX } from "@/lib/murals/direction";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  CAPTION_MAX,
+  CAST_DESCRIPTION_MAX,
+  CAST_NAME_MAX,
+  CAST_TOTAL_MAX,
+  FOCUS_MAX,
+  NOTES_MAX,
+  SCENE_MAX,
+  SOURCE_MAX,
+  STYLE_MAX,
+} from "@/lib/murals/limits";
 import { newMotionBlobPath } from "@/lib/murals/ns";
 import type {
   GenerateAttemptFailure,
@@ -45,11 +61,259 @@ function serializeCastLines(lines: CastLineRow[]): string {
     .map((line) => {
       const name = line.name.trim();
       if (!name) return "";
-      const description = line.description.trim();
+      // One cast entry per line: keep a multi-line description on one line so
+      // its continuation lines are not read as extra characters.
+      const description = line.description.trim().replace(/\s+/g, " ");
       return description ? `${name}: ${description}` : name;
     })
     .filter(Boolean)
     .join("\n");
+}
+
+const DRAFT_STORAGE = "murals-admin-draft-v1";
+
+type GeneratorDraft = {
+  generateMode: "auto" | "directed";
+  engineChoice: "random" | "v2" | "v3" | null;
+  sourceKind: MuralKind;
+  sourceSeason: string;
+  sourceDay: string;
+  sourceText: string;
+  sourceFocus: string;
+  directedScene: string;
+  directedStyle: string;
+  directedNotes: string;
+  castLines: CastLineRow[];
+  advancedOpen: boolean;
+};
+
+function defaultDraft(): GeneratorDraft {
+  return {
+    generateMode: "directed",
+    engineChoice: null,
+    sourceKind: "moment",
+    sourceSeason: "",
+    sourceDay: "",
+    sourceText: "",
+    sourceFocus: "",
+    directedScene: "",
+    directedStyle: "",
+    directedNotes: "",
+    castLines: [emptyCastLine()],
+    advancedOpen: false,
+  };
+}
+
+function isDraftEmpty(draft: GeneratorDraft): boolean {
+  return (
+    draft.generateMode === "directed" &&
+    draft.engineChoice === null &&
+    draft.sourceKind === "moment" &&
+    !draft.sourceSeason &&
+    !draft.sourceDay &&
+    !draft.sourceText &&
+    !draft.sourceFocus &&
+    !draft.directedScene &&
+    !draft.directedStyle &&
+    !draft.directedNotes &&
+    draft.castLines.every((line) => !line.name && !line.description) &&
+    !draft.advancedOpen
+  );
+}
+
+/** Saved draft from localStorage, falling back per field to the defaults. */
+function readDraft(): GeneratorDraft {
+  const base = defaultDraft();
+  if (typeof window === "undefined") return base;
+  try {
+    const raw = window.localStorage.getItem(DRAFT_STORAGE);
+    if (!raw) return base;
+    const saved = JSON.parse(raw) as Record<string, unknown>;
+    if (!saved || typeof saved !== "object") return base;
+    const text = (value: unknown, fallback: string) =>
+      typeof value === "string" ? value : fallback;
+    const castLines = Array.isArray(saved.castLines)
+      ? saved.castLines
+          .filter(
+            (row): row is Record<string, unknown> =>
+              Boolean(row) && typeof row === "object"
+          )
+          .map((row) => ({
+            id: text(row.id, "") || newCastLineId(),
+            name: text(row.name, ""),
+            description: text(row.description, ""),
+          }))
+      : [];
+    return {
+      generateMode: saved.generateMode === "auto" ? "auto" : "directed",
+      engineChoice:
+        saved.engineChoice === "random" ||
+        saved.engineChoice === "v2" ||
+        saved.engineChoice === "v3"
+          ? saved.engineChoice
+          : null,
+      sourceKind: saved.sourceKind === "season" ? "season" : "moment",
+      sourceSeason: text(saved.sourceSeason, ""),
+      sourceDay: text(saved.sourceDay, ""),
+      sourceText: text(saved.sourceText, ""),
+      sourceFocus: text(saved.sourceFocus, ""),
+      directedScene: text(saved.directedScene, ""),
+      directedStyle: text(saved.directedStyle, ""),
+      directedNotes: text(saved.directedNotes, ""),
+      castLines: castLines.length > 0 ? castLines : base.castLines,
+      advancedOpen: saved.advancedOpen === true,
+    };
+  } catch {
+    return base;
+  }
+}
+
+function writeDraft(draft: GeneratorDraft) {
+  try {
+    if (isDraftEmpty(draft)) {
+      window.localStorage.removeItem(DRAFT_STORAGE);
+    } else {
+      window.localStorage.setItem(DRAFT_STORAGE, JSON.stringify(draft));
+    }
+  } catch {
+    /* storage unavailable or full: the form still works, just unsaved */
+  }
+}
+
+function readStoredKey(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.sessionStorage.getItem(KEY_STORAGE) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+const subscribeNever = () => () => {};
+
+const FIELD_LABEL =
+  "flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]";
+const SUB_LABEL =
+  "flex flex-col gap-1 font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666]";
+const LINK_BUTTON =
+  "font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666] underline-offset-2 hover:underline disabled:opacity-40";
+
+function fieldClass(over: boolean): string {
+  return `border ${
+    over ? "border-[#b00020]" : "border-[#0a0a0a]"
+  } bg-transparent px-2 py-1 font-serif text-base normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40`;
+}
+
+/** Live "564 / 2000" counter; turns into a warning when over the limit. */
+function CharCounter({ length, max }: { length: number; max: number }) {
+  const over = length > max;
+  return (
+    <span
+      className={`block font-mono text-[0.6875rem] normal-case tracking-normal ${
+        over ? "text-[#b00020]" : "text-[#666]"
+      }`}
+      aria-live="polite"
+    >
+      {length} / {max}
+      {over
+        ? ` · ${length - max} over the limit. Nothing is cut for you: shorten this before generating.`
+        : ""}
+    </span>
+  );
+}
+
+function PromptBlock({ label, text }: { label: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-3">
+        <p className="font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666]">
+          {label} · {text.length} characters
+        </p>
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(text);
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1500);
+            } catch {
+              /* clipboard unavailable */
+            }
+          }}
+          className={LINK_BUTTON}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words border border-[#0a0a0a] bg-[#faf7f0] p-3 font-mono text-[0.6875rem] leading-relaxed text-[#333]">
+        {text}
+      </pre>
+    </div>
+  );
+}
+
+/** Exact prompt sent to the image model, plus the brief writer's output. */
+function PromptPanel({
+  item,
+  defaultOpen = false,
+}: {
+  item: MuralItem;
+  defaultOpen?: boolean;
+}) {
+  const { imagePrompt, brief } = item.record;
+  return (
+    <details
+      className="border border-[#0a0a0a] p-3"
+      open={defaultOpen}
+    >
+      <summary className="cursor-pointer font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
+        Image prompt sent
+      </summary>
+      <div className="mt-3 flex flex-col gap-4">
+        {imagePrompt ? (
+          <PromptBlock
+            label="Exact imagePrompt sent to the image model"
+            text={imagePrompt}
+          />
+        ) : (
+          <p className="font-mono text-[0.6875rem] text-[#666]">
+            Not stored for this mural (it was generated before prompts were
+            saved).
+          </p>
+        )}
+        {brief ? (
+          <div className="flex flex-col gap-3">
+            <p className="font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666]">
+              Brief writer output
+            </p>
+            <p className="font-serif text-sm text-[#0a0a0a]">
+              <span className="font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666]">
+                Title:{" "}
+              </span>
+              {brief.title}
+            </p>
+            <p className="font-serif text-sm text-[#0a0a0a]">
+              <span className="font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666]">
+                Caption:{" "}
+              </span>
+              {brief.caption}
+            </p>
+            <PromptBlock
+              label="imagePrompt as the brief writer returned it"
+              text={brief.imagePrompt}
+            />
+            {imagePrompt && imagePrompt !== brief.imagePrompt ? (
+              <p className="font-mono text-[0.6875rem] text-[#666]">
+                The prompt sent is the brief writer&apos;s imagePrompt plus the
+                fixed style suffix.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </details>
+  );
 }
 
 function isDevEnv() {
@@ -169,15 +433,24 @@ function castStatusLine(cast: NormieCastMember[] | undefined): string | null {
 }
 
 export default function MuralsAdminPage() {
-  const [adminKey, setAdminKey] = useState("");
-  const [keyReady, setKeyReady] = useState(false);
+  // False on the server and during hydration, true afterwards: the form is
+  // built from localStorage/sessionStorage, so it only renders once mounted.
+  const mounted = useSyncExternalStore(
+    subscribeNever,
+    () => true,
+    () => false
+  );
+  const [adminKey, setAdminKey] = useState(readStoredKey);
+  const [keyReady, setKeyReady] = useState(
+    () => isDevEnv() || Boolean(readStoredKey().trim())
+  );
   const [items, setItems] = useState<MuralItem[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [failedAttempts, setFailedAttempts] = useState<GenerateAttemptFailure[]>(
     []
   );
   const [batchErrors, setBatchErrors] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [batchRunning, setBatchRunning] = useState(false);
   const [autoApprove, setAutoApprove] = useState(false);
@@ -186,22 +459,36 @@ export default function MuralsAdminPage() {
   const [rowConfirm, setRowConfirm] = useState<Record<string, string>>({});
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const [drafts, setDrafts] = useState<Record<string, RowDraft>>({});
+  const [initialDraft] = useState(readDraft);
   const [generateMode, setGenerateMode] = useState<"auto" | "directed">(
-    "auto"
+    initialDraft.generateMode
   );
   // null = the admin has not touched the dropdown; the default then depends on
   // whether a Directed Style is set (v3) or not (Random).
   const [engineChoice, setEngineChoice] = useState<
     "random" | "v2" | "v3" | null
-  >(null);
-  const [sourceKind, setSourceKind] = useState<MuralKind>("moment");
-  const [sourceSeason, setSourceSeason] = useState("");
-  const [sourceDay, setSourceDay] = useState("");
-  const [sourceText, setSourceText] = useState("");
-  const [sourceFocus, setSourceFocus] = useState("");
-  const [directedScene, setDirectedScene] = useState("");
-  const [directedStyle, setDirectedStyle] = useState("");
-  const [castLines, setCastLines] = useState<CastLineRow[]>([emptyCastLine()]);
+  >(initialDraft.engineChoice);
+  const [sourceKind, setSourceKind] = useState<MuralKind>(
+    initialDraft.sourceKind
+  );
+  const [sourceSeason, setSourceSeason] = useState(initialDraft.sourceSeason);
+  const [sourceDay, setSourceDay] = useState(initialDraft.sourceDay);
+  const [sourceText, setSourceText] = useState(initialDraft.sourceText);
+  const [sourceFocus, setSourceFocus] = useState(initialDraft.sourceFocus);
+  const [directedScene, setDirectedScene] = useState(
+    initialDraft.directedScene
+  );
+  const [directedStyle, setDirectedStyle] = useState(
+    initialDraft.directedStyle
+  );
+  const [directedNotes, setDirectedNotes] = useState(
+    initialDraft.directedNotes
+  );
+  const [castLines, setCastLines] = useState<CastLineRow[]>(
+    initialDraft.castLines
+  );
+  const [advancedOpen, setAdvancedOpen] = useState(initialDraft.advancedOpen);
+  const [lastGenerated, setLastGenerated] = useState<MuralItem | null>(null);
   const [describeBusyId, setDescribeBusyId] = useState<string | null>(null);
   const castFileInputsRef = useRef<Record<string, HTMLInputElement | null>>(
     {}
@@ -231,6 +518,76 @@ export default function MuralsAdminPage() {
     return { engine: engineSelected };
   }
 
+  // Save the whole generator form (every cast entry included) on each change.
+  useEffect(() => {
+    writeDraft({
+      generateMode,
+      engineChoice,
+      sourceKind,
+      sourceSeason,
+      sourceDay,
+      sourceText,
+      sourceFocus,
+      directedScene,
+      directedStyle,
+      directedNotes,
+      castLines,
+      advancedOpen,
+    });
+  }, [
+    generateMode,
+    engineChoice,
+    sourceKind,
+    sourceSeason,
+    sourceDay,
+    sourceText,
+    sourceFocus,
+    directedScene,
+    directedStyle,
+    directedNotes,
+    castLines,
+    advancedOpen,
+  ]);
+
+  function clearDraft() {
+    const hasContent = !isDraftEmpty({
+      ...defaultDraft(),
+      generateMode,
+      engineChoice,
+      sourceKind,
+      sourceSeason,
+      sourceDay,
+      sourceText,
+      sourceFocus,
+      directedScene,
+      directedStyle,
+      directedNotes,
+      castLines,
+      advancedOpen,
+    });
+    if (
+      hasContent &&
+      !window.confirm("Clear the saved draft and empty the whole form?")
+    ) {
+      return;
+    }
+    const fresh = defaultDraft();
+    setGenerateMode(fresh.generateMode);
+    setEngineChoice(fresh.engineChoice);
+    setSourceKind(fresh.sourceKind);
+    setSourceSeason(fresh.sourceSeason);
+    setSourceDay(fresh.sourceDay);
+    setSourceText(fresh.sourceText);
+    setSourceFocus(fresh.sourceFocus);
+    setDirectedScene(fresh.directedScene);
+    setDirectedStyle(fresh.directedStyle);
+    setDirectedNotes(fresh.directedNotes);
+    setCastLines(fresh.castLines);
+    setAdvancedOpen(fresh.advancedOpen);
+    setNotice(null);
+    setFailedAttempts([]);
+  }
+
   const lockAdmin = useCallback(() => {
     try {
       sessionStorage.removeItem(KEY_STORAGE);
@@ -243,16 +600,6 @@ export default function MuralsAdminPage() {
     setItems([]);
   }, []);
 
-  useEffect(() => {
-    if (isDevEnv()) {
-      setKeyReady(true);
-      return;
-    }
-    const stored = sessionStorage.getItem(KEY_STORAGE) ?? "";
-    setAdminKey(stored);
-    setKeyReady(Boolean(stored.trim()));
-  }, []);
-
   const headers = useCallback((): HeadersInit => {
     const h: HeadersInit = { "Content-Type": "application/json" };
     if (!isDevEnv() && adminKey.trim()) {
@@ -261,43 +608,85 @@ export default function MuralsAdminPage() {
     return h;
   }, [adminKey]);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setNotice(null);
+  const fetchList = useCallback(async (): Promise<
+    | { kind: "ok"; items: MuralItem[] }
+    | { kind: "locked" }
+    | { kind: "limited" }
+    | { kind: "error" }
+  > => {
     try {
       const res = await fetch("/api/murals/admin/list", { headers: headers() });
-      if (res.status === 401) {
+      if (res.status === 401) return { kind: "locked" };
+      if (res.status === 429) return { kind: "limited" };
+      const data = (await res.json()) as { ok?: boolean; items?: MuralItem[] };
+      return {
+        kind: "ok",
+        items: Array.isArray(data.items) ? data.items : [],
+      };
+    } catch {
+      return { kind: "error" };
+    }
+  }, [headers]);
+
+  const applyList = useCallback(
+    (result: Awaited<ReturnType<typeof fetchList>>) => {
+      if (result.kind === "locked") {
         lockAdmin();
         return;
       }
-      if (res.status === 429) {
+      if (result.kind === "limited") {
         lockAdmin();
         setNotice("Too many failed attempts. Try again later.");
         return;
       }
-      const data = (await res.json()) as { ok?: boolean; items?: MuralItem[] };
-      const list = Array.isArray(data.items) ? data.items : [];
-      setItems(list);
+      if (result.kind === "error") {
+        setNotice("Could not load murals.");
+        return;
+      }
+      setItems(result.items);
       const nextDrafts: Record<string, RowDraft> = {};
-      for (const item of list) {
+      for (const item of result.items) {
         nextDrafts[item.id] = draftFromItem(item);
       }
       setDrafts(nextDrafts);
-    } catch {
-      setNotice("Could not load murals.");
+    },
+    [lockAdmin]
+  );
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setNotice(null);
+    try {
+      applyList(await fetchList());
     } finally {
       setLoading(false);
     }
-  }, [headers, lockAdmin]);
+  }, [applyList, fetchList]);
 
+  // Initial load once the admin key is ready. State is only set after the
+  // request resolves, never synchronously inside the effect.
   useEffect(() => {
-    if (keyReady) void refresh();
-  }, [keyReady, refresh]);
+    if (!keyReady) return;
+    let cancelled = false;
+    void fetchList().then((result) => {
+      if (cancelled) return;
+      applyList(result);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [keyReady, fetchList, applyList]);
 
   function unlockAdmin() {
     const value = adminKey.trim();
     if (!value) return;
-    sessionStorage.setItem(KEY_STORAGE, value);
+    try {
+      sessionStorage.setItem(KEY_STORAGE, value);
+    } catch {
+      /* storage unavailable: the key just will not survive a reload */
+    }
+    setLoading(true);
     setKeyReady(true);
   }
 
@@ -332,6 +721,7 @@ export default function MuralsAdminPage() {
     scene?: string;
     cast?: string;
     style?: string;
+    notes?: string;
     engine?: "random" | "v2" | "v3";
   }): Promise<{
     ok: boolean;
@@ -367,6 +757,7 @@ export default function MuralsAdminPage() {
         attempts: Array.isArray(data.attempts) ? data.attempts : [],
       };
     }
+    setLastGenerated(data.item);
     return { ok: true, item: data.item };
   }
 
@@ -478,13 +869,22 @@ export default function MuralsAdminPage() {
     const cast = serializeCastLines(castLines);
     const directed = generateMode === "directed";
     const style = directedStyle.trim();
-    if (!directed && !source) {
-      setNotice("Paste source text first.");
+    const notes = directedNotes.trim();
+    if (overLimits.length > 0) {
+      setNotice(`Over the limit: ${overLimits.join(", ")}. Shorten before generating.`);
       setFailedAttempts([]);
       return;
     }
-    if (directed && !source && !scene && !cast) {
-      setNotice("Add a Scene, Cast, or Source for Directed mode.");
+    if (!directed && !source) {
+      setAdvancedOpen(true);
+      setNotice(
+        "Auto mode builds from a Source. Paste it under Advanced, or switch Mode to Directed."
+      );
+      setFailedAttempts([]);
+      return;
+    }
+    if (directed && !source && !scene && !cast && !notes) {
+      setNotice("Add a Scene, Cast, Notes, or Source for Directed mode.");
       setFailedAttempts([]);
       return;
     }
@@ -531,6 +931,7 @@ export default function MuralsAdminPage() {
         ...(directed && scene ? { scene } : {}),
         ...(directed && cast ? { cast } : {}),
         ...(directed && style ? { style } : {}),
+        ...(directed && notes ? { notes } : {}),
         ...engineField(Boolean(directed && style)),
       });
       if (!result.ok || !result.item) {
@@ -841,6 +1242,62 @@ export default function MuralsAdminPage() {
 
   const generateBusy = generating || batchRunning || importing;
 
+  // Scene, Cast, Notes and Style only apply in Directed mode; Focus and Source
+  // apply in both. Anything over its limit blocks Generate and is named.
+  const directedForm = generateMode === "directed";
+  const castSerialized = serializeCastLines(castLines);
+  const overLimits: string[] = [];
+  if (directedForm) {
+    if (directedScene.length > SCENE_MAX) overLimits.push("Scene");
+    if (directedNotes.length > NOTES_MAX) overLimits.push("Notes");
+    if (directedStyle.length > STYLE_MAX) overLimits.push("Style");
+    if (
+      castLines.some(
+        (line) =>
+          line.name.length > CAST_NAME_MAX ||
+          line.description.length > CAST_DESCRIPTION_MAX
+      ) ||
+      castSerialized.length > CAST_TOTAL_MAX
+    ) {
+      overLimits.push("Cast");
+    }
+  }
+  if (sourceFocus.length > FOCUS_MAX) overLimits.push("Focus");
+  if (sourceText.length > SOURCE_MAX) overLimits.push("Source");
+
+  const missingInput = directedForm
+    ? !sourceText.trim() &&
+      !directedScene.trim() &&
+      !castSerialized &&
+      !directedNotes.trim()
+    : !sourceText.trim();
+  const generateHint =
+    overLimits.length > 0
+      ? `Over the limit: ${overLimits.join(", ")}. Shorten before generating.`
+      : missingInput
+        ? directedForm
+          ? "Add a Scene, Cast, Notes, or Source to generate."
+          : "Auto mode builds from a Source (under Advanced). Paste one, or switch Mode to Directed."
+        : null;
+  const ignoredInAuto =
+    !directedForm &&
+    Boolean(
+      directedScene.trim() ||
+        castSerialized ||
+        directedNotes.trim() ||
+        directedStyle.trim()
+    );
+
+  if (!mounted) {
+    return (
+      <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-6 px-6 py-12 text-[#0a0a0a]">
+        <h1 className="page-title text-2xl uppercase tracking-wide">
+          Murals Admin
+        </h1>
+      </main>
+    );
+  }
+
   if (!keyReady && !isDevEnv()) {
     return (
       <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-6 px-6 py-12 text-[#0a0a0a]">
@@ -895,68 +1352,212 @@ export default function MuralsAdminPage() {
       </div>
 
       <section className="flex flex-col gap-4 border border-[#0a0a0a] p-4">
-        <h2 className="font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
-          New mural
-        </h2>
-        <fieldset className="flex flex-wrap gap-4 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
-          <legend className="sr-only">Generate mode</legend>
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name="generate-mode"
-              value="auto"
-              checked={generateMode === "auto"}
-              disabled={generateBusy}
-              onChange={() => setGenerateMode("auto")}
-            />
-            Auto
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="radio"
-              name="generate-mode"
-              value="directed"
-              checked={generateMode === "directed"}
-              disabled={generateBusy}
-              onChange={() => setGenerateMode("directed")}
-            />
-            Directed
-          </label>
-        </fieldset>
-        <label className="flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
-          Type
-          <select
-            value={sourceKind}
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
+            New mural
+          </h2>
+          <button
+            type="button"
             disabled={generateBusy}
-            onChange={(e) =>
-              setSourceKind(e.target.value === "season" ? "season" : "moment")
-            }
-            className="w-40 border border-[#0a0a0a] bg-transparent px-2 py-1 font-mono text-sm text-[#0a0a0a] disabled:opacity-40"
+            onClick={clearDraft}
+            className={LINK_BUTTON}
           >
-            <option value="moment">Moment</option>
-            <option value="season">Season</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
-          Engine
-          <select
-            value={engineSelected}
+            Clear draft
+          </button>
+        </div>
+        {!directedForm ? (
+          <p
+            className={`font-mono text-[0.6875rem] normal-case tracking-normal ${
+              ignoredInAuto ? "text-[#b00020]" : "text-[#666]"
+            }`}
+          >
+            Auto mode builds from the Source under Advanced.{" "}
+            {ignoredInAuto
+              ? "Scene, Cast, Notes and Style below are NOT used in Auto mode: switch Mode to Directed under Advanced."
+              : "Scene, Cast, Notes and Style are used in Directed mode."}
+          </p>
+        ) : null}
+
+        <label className={FIELD_LABEL}>
+          Scene
+          <textarea
+            value={directedScene}
             disabled={generateBusy}
-            onChange={(e) => {
-              const v = e.target.value;
-              setEngineChoice(
-                v === "v2" || v === "v3" ? v : "random"
-              );
-            }}
-            className="w-40 border border-[#0a0a0a] bg-transparent px-2 py-1 font-mono text-sm text-[#0a0a0a] disabled:opacity-40"
-          >
-            <option value="random">Random</option>
-            <option value="v2">v2</option>
-            <option value="v3">v3</option>
-          </select>
+            rows={4}
+            placeholder="The event that must happen in the picture"
+            onChange={(e) => setDirectedScene(e.target.value)}
+            className={fieldClass(directedScene.length > SCENE_MAX)}
+          />
+          <CharCounter length={directedScene.length} max={SCENE_MAX} />
         </label>
+
+        <div className="flex flex-col gap-2">
+          <p className="font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
+            Cast
+          </p>
+          <ul className="flex flex-col gap-3">
+            {castLines.map((line) => (
+              <li
+                key={line.id}
+                className="flex flex-col gap-2 border border-[#0a0a0a] p-3"
+              >
+                <div className="flex flex-wrap items-start gap-2">
+                  <label className={`${SUB_LABEL} min-w-[8rem] flex-1`}>
+                    Name / token ID
+                    <input
+                      type="text"
+                      value={line.name}
+                      disabled={generateBusy || describeBusyId === line.id}
+                      placeholder="Name or token ID"
+                      onChange={(e) =>
+                        setCastLines((prev) =>
+                          prev.map((row) =>
+                            row.id === line.id
+                              ? { ...row, name: e.target.value }
+                              : row
+                          )
+                        )
+                      }
+                      className={fieldClass(line.name.length > CAST_NAME_MAX)}
+                    />
+                    <CharCounter
+                      length={line.name.length}
+                      max={CAST_NAME_MAX}
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2 pt-5">
+                    <input
+                      ref={(el) => {
+                        castFileInputsRef.current[line.id] = el;
+                      }}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={generateBusy || describeBusyId === line.id}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        if (file) void describeCastFromImage(line.id, file);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={generateBusy || describeBusyId !== null}
+                      onClick={() =>
+                        castFileInputsRef.current[line.id]?.click()
+                      }
+                      className={LINK_BUTTON}
+                    >
+                      Upload image
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        generateBusy ||
+                        describeBusyId !== null ||
+                        !line.name.trim()
+                      }
+                      onClick={() => void describeCastFromImage(line.id)}
+                      className="btn-minimal disabled:opacity-40"
+                    >
+                      {describeBusyId === line.id
+                        ? "Describing..."
+                        : "Describe from image"}
+                    </button>
+                    {castLines.length > 1 ? (
+                      <button
+                        type="button"
+                        disabled={generateBusy || describeBusyId === line.id}
+                        onClick={() =>
+                          setCastLines((prev) =>
+                            prev.filter((row) => row.id !== line.id)
+                          )
+                        }
+                        className={LINK_BUTTON}
+                      >
+                        Remove
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                <label className={SUB_LABEL}>
+                  Description
+                  <textarea
+                    value={line.description}
+                    rows={3}
+                    disabled={generateBusy || describeBusyId === line.id}
+                    placeholder="Visible features in plain words: what they hold (and in which hand), what they wear"
+                    onChange={(e) =>
+                      setCastLines((prev) =>
+                        prev.map((row) =>
+                          row.id === line.id
+                            ? { ...row, description: e.target.value }
+                            : row
+                        )
+                      )
+                    }
+                    className={fieldClass(
+                      line.description.length > CAST_DESCRIPTION_MAX
+                    )}
+                  />
+                  <CharCounter
+                    length={line.description.length}
+                    max={CAST_DESCRIPTION_MAX}
+                  />
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              disabled={generateBusy || describeBusyId !== null}
+              onClick={() => setCastLines((prev) => [...prev, emptyCastLine()])}
+              className={LINK_BUTTON}
+            >
+              Add cast line
+            </button>
+            {castLines.length > 1 ? (
+              <span
+                className={`font-mono text-[0.6875rem] ${
+                  castSerialized.length > CAST_TOTAL_MAX
+                    ? "text-[#b00020]"
+                    : "text-[#666]"
+                }`}
+              >
+                Whole cast: {castSerialized.length} / {CAST_TOTAL_MAX}
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        <label className={FIELD_LABEL}>
+          Focus (optional)
+          <textarea
+            value={sourceFocus}
+            disabled={generateBusy}
+            rows={2}
+            placeholder="The moment to build around"
+            onChange={(e) => setSourceFocus(e.target.value)}
+            className={fieldClass(sourceFocus.length > FOCUS_MAX)}
+          />
+          <CharCounter length={sourceFocus.length} max={FOCUS_MAX} />
+        </label>
+
+        <label className={FIELD_LABEL}>
+          Notes (optional)
+          <textarea
+            value={directedNotes}
+            disabled={generateBusy}
+            rows={4}
+            placeholder="Anything else the picture must follow, in your own words"
+            onChange={(e) => setDirectedNotes(e.target.value)}
+            className={fieldClass(directedNotes.length > NOTES_MAX)}
+          />
+          <CharCounter length={directedNotes.length} max={NOTES_MAX} />
+        </label>
+
         {sourceKind === "season" ? (
-          <label className="flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
+          <label className={FIELD_LABEL}>
             Season number (required)
             <input
               type="number"
@@ -972,219 +1573,157 @@ export default function MuralsAdminPage() {
             />
           </label>
         ) : null}
-        {sourceKind === "moment" ? (
-          <label className="flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
-            Day{generateMode === "directed" ? " (optional)" : ""}
-            <input
-              type="number"
-              min={1}
-              step={1}
-              inputMode="numeric"
-              value={sourceDay}
-              disabled={generateBusy}
-              placeholder="Optional"
-              onChange={(e) => setSourceDay(e.target.value)}
-              className="w-28 border border-[#0a0a0a] bg-transparent px-2 py-1 font-mono text-sm normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
-            />
-          </label>
-        ) : null}
-        {generateMode === "directed" ? (
-          <>
-            <label className="flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
-              Scene
-              <input
-                type="text"
-                value={directedScene}
-                disabled={generateBusy}
-                maxLength={1000}
-                placeholder="The event that must happen in the picture"
-                onChange={(e) => setDirectedScene(e.target.value)}
-                className="border border-[#0a0a0a] bg-transparent px-2 py-1 font-serif text-base normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
-              />
-            </label>
-            <label className="flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
+
+        <details
+          className="border border-[#0a0a0a] p-3"
+          open={advancedOpen}
+          onToggle={(e) =>
+            setAdvancedOpen((e.target as HTMLDetailsElement).open)
+          }
+        >
+          <summary className="cursor-pointer font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
+            Advanced
+            <span className="ml-2 normal-case tracking-normal">
+              {directedForm ? "Directed" : "Auto"} ·{" "}
+              {sourceKind === "season" ? "Season" : "Moment"} · engine{" "}
+              {engineSelected}
+              {directedStyle.trim() ? " · style set" : ""}
+              {sourceText.trim() ? " · source set" : ""}
+            </span>
+          </summary>
+          <div className="mt-4 flex flex-col gap-4">
+            <fieldset className="flex flex-wrap gap-4 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
+              <legend className="mb-1">Mode</legend>
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="generate-mode"
+                  value="auto"
+                  checked={generateMode === "auto"}
+                  disabled={generateBusy}
+                  onChange={() => setGenerateMode("auto")}
+                />
+                Auto
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="generate-mode"
+                  value="directed"
+                  checked={generateMode === "directed"}
+                  disabled={generateBusy}
+                  onChange={() => setGenerateMode("directed")}
+                />
+                Directed
+              </label>
+            </fieldset>
+            <div className="flex flex-wrap gap-4">
+              <label className={FIELD_LABEL}>
+                Type
+                <select
+                  value={sourceKind}
+                  disabled={generateBusy}
+                  onChange={(e) =>
+                    setSourceKind(
+                      e.target.value === "season" ? "season" : "moment"
+                    )
+                  }
+                  className="w-40 border border-[#0a0a0a] bg-transparent px-2 py-1 font-mono text-sm text-[#0a0a0a] disabled:opacity-40"
+                >
+                  <option value="moment">Moment</option>
+                  <option value="season">Season</option>
+                </select>
+              </label>
+              <label className={FIELD_LABEL}>
+                Engine
+                <select
+                  value={engineSelected}
+                  disabled={generateBusy}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setEngineChoice(v === "v2" || v === "v3" ? v : "random");
+                  }}
+                  className="w-40 border border-[#0a0a0a] bg-transparent px-2 py-1 font-mono text-sm text-[#0a0a0a] disabled:opacity-40"
+                >
+                  <option value="random">Random</option>
+                  <option value="v2">v2</option>
+                  <option value="v3">v3</option>
+                </select>
+              </label>
+              {sourceKind === "moment" ? (
+                <label className={FIELD_LABEL}>
+                  Day{directedForm ? " (optional)" : ""}
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    inputMode="numeric"
+                    value={sourceDay}
+                    disabled={generateBusy}
+                    placeholder="Optional"
+                    onChange={(e) => setSourceDay(e.target.value)}
+                    className="w-28 border border-[#0a0a0a] bg-transparent px-2 py-1 font-mono text-sm normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
+                  />
+                </label>
+              ) : null}
+            </div>
+            <label className={FIELD_LABEL}>
               Style (optional)
               <textarea
                 value={directedStyle}
                 disabled={generateBusy}
-                maxLength={DIRECTED_STYLE_MAX}
                 rows={3}
                 placeholder="Binding style, medium and palette. When filled, no random style is dealt and the engine defaults to v3."
                 onChange={(e) => setDirectedStyle(e.target.value)}
-                className="border border-[#0a0a0a] bg-transparent px-2 py-1 font-serif text-base normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
+                className={fieldClass(directedStyle.length > STYLE_MAX)}
               />
-              <span className="normal-case tracking-normal">
-                {directedStyle.length}/{DIRECTED_STYLE_MAX}
-              </span>
+              <CharCounter length={directedStyle.length} max={STYLE_MAX} />
             </label>
-            <div className="flex flex-col gap-2">
-              <p className="font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
-                Cast
-              </p>
-              <ul className="flex flex-col gap-3">
-                {castLines.map((line) => (
-                  <li
-                    key={line.id}
-                    className="flex flex-col gap-2 border border-[#0a0a0a] p-3"
-                  >
-                    <div className="flex flex-wrap items-end gap-2">
-                      <label className="flex min-w-[8rem] flex-1 flex-col gap-1 font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666]">
-                        Name / token ID
-                        <input
-                          type="text"
-                          value={line.name}
-                          disabled={generateBusy || describeBusyId === line.id}
-                          maxLength={80}
-                          placeholder="Name or token ID"
-                          onChange={(e) =>
-                            setCastLines((prev) =>
-                              prev.map((row) =>
-                                row.id === line.id
-                                  ? { ...row, name: e.target.value }
-                                  : row
-                              )
-                            )
-                          }
-                          className="border border-[#0a0a0a] bg-transparent px-2 py-1 font-serif text-base normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
-                        />
-                      </label>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          ref={(el) => {
-                            castFileInputsRef.current[line.id] = el;
-                          }}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          disabled={generateBusy || describeBusyId === line.id}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0] ?? null;
-                            if (file) void describeCastFromImage(line.id, file);
-                          }}
-                        />
-                        <button
-                          type="button"
-                          disabled={generateBusy || describeBusyId !== null}
-                          onClick={() =>
-                            castFileInputsRef.current[line.id]?.click()
-                          }
-                          className="font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666] underline-offset-2 hover:underline disabled:opacity-40"
-                        >
-                          Upload image
-                        </button>
-                        <button
-                          type="button"
-                          disabled={
-                            generateBusy ||
-                            describeBusyId !== null ||
-                            !line.name.trim()
-                          }
-                          onClick={() => void describeCastFromImage(line.id)}
-                          className="btn-minimal disabled:opacity-40"
-                        >
-                          {describeBusyId === line.id
-                            ? "Describing..."
-                            : "Describe from image"}
-                        </button>
-                        {castLines.length > 1 ? (
-                          <button
-                            type="button"
-                            disabled={
-                              generateBusy || describeBusyId === line.id
-                            }
-                            onClick={() =>
-                              setCastLines((prev) =>
-                                prev.filter((row) => row.id !== line.id)
-                              )
-                            }
-                            className="font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666] underline-offset-2 hover:underline disabled:opacity-40"
-                          >
-                            Remove
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                    <label className="flex flex-col gap-1 font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666]">
-                      Description
-                      <textarea
-                        value={line.description}
-                        rows={2}
-                        disabled={generateBusy || describeBusyId === line.id}
-                        maxLength={500}
-                        placeholder="Visible features in plain words"
-                        onChange={(e) =>
-                          setCastLines((prev) =>
-                            prev.map((row) =>
-                              row.id === line.id
-                                ? { ...row, description: e.target.value }
-                                : row
-                            )
-                          )
-                        }
-                        className="border border-[#0a0a0a] bg-transparent px-2 py-2 font-serif text-base normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
-                      />
-                    </label>
-                  </li>
-                ))}
-              </ul>
-              <button
-                type="button"
-                disabled={generateBusy || describeBusyId !== null}
-                onClick={() =>
-                  setCastLines((prev) => [...prev, emptyCastLine()])
-                }
-                className="self-start font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666] underline-offset-2 hover:underline disabled:opacity-40"
+            <label className={FIELD_LABEL}>
+              Source{directedForm ? " (optional)" : ""}
+              <textarea
+                value={sourceText}
+                rows={10}
+                disabled={generateBusy}
+                placeholder="Paste the weekly recap or any notes here"
+                onChange={(e) => setSourceText(e.target.value)}
+                className={`${fieldClass(sourceText.length > SOURCE_MAX)} py-2`}
+              />
+              <CharCounter length={sourceText.length} max={SOURCE_MAX} />
+            </label>
+          </div>
+        </details>
+
+        <div className="sticky bottom-0 z-10 -mx-4 -mb-4 flex flex-col gap-2 border-t border-[#0a0a0a] bg-white px-4 py-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void generateFromSource()}
+              disabled={
+                generateBusy ||
+                loading ||
+                describeBusyId !== null ||
+                missingInput ||
+                overLimits.length > 0
+              }
+              className="btn-minimal disabled:opacity-40"
+            >
+              {generating && !batchRunning
+                ? "Generating..."
+                : directedForm
+                  ? "Generate directed"
+                  : "Generate from source"}
+            </button>
+            {generateHint ? (
+              <span
+                className={`font-mono text-[0.6875rem] normal-case tracking-normal ${
+                  overLimits.length > 0 ? "text-[#b00020]" : "text-[#666]"
+                }`}
               >
-                Add cast line
-              </button>
-            </div>
-          </>
-        ) : null}
-        <label className="flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
-          Source{generateMode === "directed" ? " (optional)" : ""}
-          <textarea
-            value={sourceText}
-            rows={10}
-            disabled={generateBusy}
-            placeholder="Paste the weekly recap or any notes here"
-            onChange={(e) => setSourceText(e.target.value)}
-            className="border border-[#0a0a0a] bg-transparent px-2 py-2 font-serif text-base normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
-          />
-        </label>
-        <label className="flex flex-col gap-1 font-mono text-xs uppercase tracking-[0.08em] text-[#666]">
-          Focus (optional)
-          <input
-            type="text"
-            value={sourceFocus}
-            disabled={generateBusy}
-            maxLength={200}
-            placeholder="One line: the moment to build around"
-            onChange={(e) => setSourceFocus(e.target.value)}
-            className="border border-[#0a0a0a] bg-transparent px-2 py-1 font-serif text-base normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
-          />
-        </label>
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => void generateFromSource()}
-            disabled={
-              generateBusy ||
-              loading ||
-              describeBusyId !== null ||
-              (generateMode === "auto"
-                ? !sourceText.trim()
-                : !sourceText.trim() &&
-                  !directedScene.trim() &&
-                  !serializeCastLines(castLines))
-            }
-            className="btn-minimal disabled:opacity-40"
-          >
-            {generating && !batchRunning
-              ? "Generating..."
-              : generateMode === "directed"
-                ? "Generate directed"
-                : "Generate from source"}
-          </button>
+                {generateHint}
+              </span>
+            ) : null}
+          </div>
         </div>
         {notice ? (
           <p className="font-serif text-sm text-[#0a0a0a]">{notice}</p>
@@ -1204,6 +1743,18 @@ export default function MuralsAdminPage() {
               <li key={error}>{error}</li>
             ))}
           </ul>
+        ) : null}
+        {lastGenerated ? (
+          <div className="flex flex-col gap-2">
+            <p className="font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-[#666]">
+              Last generated: {lastGenerated.title}
+            </p>
+            <PromptPanel
+              key={lastGenerated.id}
+              item={lastGenerated}
+              defaultOpen
+            />
+          </div>
         ) : null}
       </section>
 
@@ -1599,8 +2150,9 @@ export default function MuralsAdminPage() {
                       void patchItem(item.id, { caption: draft.caption });
                     }
                   }}
-                  className="border border-[#0a0a0a] bg-transparent px-2 py-1 font-serif text-base normal-case tracking-normal text-[#0a0a0a] disabled:opacity-40"
+                  className={fieldClass(draft.caption.length > CAPTION_MAX)}
                 />
+                <CharCounter length={draft.caption.length} max={CAPTION_MAX} />
               </label>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -1700,7 +2252,8 @@ export default function MuralsAdminPage() {
                   })()}
                   {item.record.directedScene ||
                   item.record.directedCast ||
-                  item.record.directedStyle ? (
+                  item.record.directedStyle ||
+                  item.record.directedNotes ? (
                     <div className="border border-[#0a0a0a] bg-[#faf7f0] p-3 font-mono text-[0.6875rem] leading-relaxed text-[#333]">
                       <p className="mb-2 uppercase tracking-[0.08em] text-[#666]">
                         Directed
@@ -1715,6 +2268,12 @@ export default function MuralsAdminPage() {
                         <p className="mt-2">
                           <span className="text-[#666]">Style: </span>
                           {item.record.directedStyle}
+                        </p>
+                      ) : null}
+                      {item.record.directedNotes ? (
+                        <p className="mt-2 whitespace-pre-wrap">
+                          <span className="text-[#666]">Notes: </span>
+                          {item.record.directedNotes}
                         </p>
                       ) : null}
                       {item.record.directedCast ? (
@@ -1768,6 +2327,7 @@ export default function MuralsAdminPage() {
                       })()}
                     </div>
                   ) : null}
+                  <PromptPanel item={item} />
                   <pre className="overflow-x-auto border border-[#0a0a0a] bg-[#faf7f0] p-3 font-mono text-[0.6875rem] leading-relaxed text-[#333]">
                     {JSON.stringify(item.record, null, 2)}
                   </pre>

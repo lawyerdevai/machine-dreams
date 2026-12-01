@@ -11,10 +11,10 @@ import type {
   MuralItem,
   MuralKind,
 } from "@/lib/murals/types";
+import { CAPTION_MAX } from "@/lib/murals/limits";
 import { requireMuralsAdmin } from "../guard";
 
 const TITLE_MAX = 120;
-const CAPTION_MAX = 500;
 const DETAILS_MAX_BYTES = 100_000;
 
 function isVercelBlobHost(hostname: string): boolean {

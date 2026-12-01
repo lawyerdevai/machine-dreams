@@ -12,6 +12,7 @@ import {
 } from "@/lib/arena-murals-styles-v2";
 import { buildBriefV2 } from "./build-brief-v2";
 import type { MuralDirection } from "./direction";
+import { CAPTION_MAX } from "./limits";
 import type { SeasonRecord } from "./season";
 import type { NormieCastMember } from "./types";
 
@@ -43,6 +44,8 @@ type UnifiedBriefV2 = {
   caption: string;
   imagePrompt: string;
   statement: string;
+  /** Brief writer output exactly as returned (before any suffix or limits). */
+  raw: { title: string; caption: string; imagePrompt: string };
 };
 
 export type RunV2Input = {
@@ -80,6 +83,10 @@ export type RunV2Result =
       camera: string;
       beat: string;
       statement: string;
+      /** Exact final prompt sent to the image model. */
+      imagePrompt: string;
+      /** Brief writer output (title, caption, imagePrompt) as returned. */
+      briefOutput: { title: string; caption: string; imagePrompt: string };
       flagged: boolean;
       flags: string[];
       imageDataUrl: string;
@@ -138,7 +145,7 @@ function parseBrief(text: string): UnifiedBriefV2 | null {
     typeof parsed.caption === "string"
       ? parsed.caption.trim().replace(/\s+/g, " ")
       : "";
-  if (caption.length > 220) caption = caption.slice(0, 220).trim();
+  if (caption.length > CAPTION_MAX) caption = caption.slice(0, CAPTION_MAX).trim();
   const statement =
     typeof parsed.statement === "string"
       ? parsed.statement.trim().replace(/\s+/g, " ")
@@ -163,10 +170,12 @@ function parseBrief(text: string): UnifiedBriefV2 | null {
   ) {
     return null;
   }
+  const raw = { title, caption, imagePrompt };
   if (!imagePrompt.includes(IMAGE_SUFFIX)) {
     imagePrompt = `${imagePrompt} ${IMAGE_SUFFIX}`;
   }
   return {
+    raw,
     title,
     style,
     medium,
@@ -197,7 +206,7 @@ async function requestBrief(input: {
   const message = await anthropic.messages.create({
     model: CLAUDE_MODEL,
     thinking: CLAUDE_THINKING_OFF,
-    max_tokens: 2048,
+    max_tokens: 4096,
     messages: [
       {
         role: "user",
@@ -469,6 +478,8 @@ export async function runV2(input: RunV2Input = {}): Promise<RunV2Result> {
     camera: sceneKit.camera,
     beat: sceneKit.beat,
     statement: brief.statement,
+    imagePrompt: brief.imagePrompt,
+    briefOutput: brief.raw,
     flagged,
     flags,
     imageDataUrl,
