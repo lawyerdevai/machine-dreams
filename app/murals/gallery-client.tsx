@@ -156,7 +156,7 @@ function StageWork({ item }: { item: PublicMural }) {
             sizes="(max-width: 768px) 92vw, min(42rem, 70vw)"
             priority
             loading="eager"
-            quality={85}
+            quality={75}
           />
         </Link>
         <WallLabel

@@ -312,6 +312,7 @@ export function ViewingRoomClient({
                 alt={alt}
                 motion={item.motion}
                 sizes="(max-width: 768px) 96vw, min(96vw, 56rem)"
+                quality={90}
                 priority
                 onOpenLightbox={openLightbox}
                 openLabel={`View ${item.title} full screen`}
